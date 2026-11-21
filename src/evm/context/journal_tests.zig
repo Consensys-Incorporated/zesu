@@ -103,3 +103,56 @@ test "code a CREATE deployed earlier in the tx is readable by hash until that CR
     j.checkpointRevert(checkpoint);
     try std.testing.expectError(error.InvalidWitness, j.loadAccountWithCode(NoCodeDb.Z));
 }
+
+// callTargetProbe must agree with isAddressCold and return only an account whose load
+// would be a no-op.
+test "callTargetProbe returns a loaded account only when it is warm and has its code" {
+    // Every account has the proxy code, served by hash.
+    const CodeDb = struct {
+        code_hash: primitives.Hash,
+
+        pub fn basic(self: *@This(), _: primitives.Address) !?state.AccountInfo {
+            var info = state.AccountInfo.default();
+            info.nonce = 1;
+            info.code_hash = self.code_hash;
+            info.code = null;
+            return info;
+        }
+
+        pub fn codeByHash(_: *@This(), _: primitives.Hash) !bytecode.Bytecode {
+            return bytecode.Bytecode.newRaw(&proxy_code);
+        }
+    };
+    var hash: primitives.Hash = undefined;
+    std.crypto.hash.sha3.Keccak256.hash(&proxy_code, &hash, .{});
+    var j = Journal(CodeDb).new(.{ .code_hash = hash });
+    defer j.deinit();
+    const a: primitives.Address = @splat(0xD1);
+
+    // Not loaded: cold, and the probe loads nothing.
+    var probe = j.callTargetProbe(a);
+    try std.testing.expect(probe.account == null);
+    try std.testing.expect(probe.is_cold);
+    try std.testing.expect(!j.isAddressLoaded(a));
+
+    // Loaded without code: warm, but the caller still has to load the code.
+    _ = try j.loadAccount(a);
+    probe = j.callTargetProbe(a);
+    try std.testing.expect(probe.account == null);
+    try std.testing.expect(!probe.is_cold);
+
+    // Loaded with code: the account itself.
+    const loaded = try j.loadAccountWithCode(a);
+    probe = j.callTargetProbe(a);
+    try std.testing.expectEqual(loaded.data, probe.account.?);
+    try std.testing.expect(!probe.is_cold);
+
+    // In the next transaction it is cold again until it is accessed.
+    j.commitTx();
+    probe = j.callTargetProbe(a);
+    try std.testing.expect(probe.account == null);
+    try std.testing.expectEqual(j.isAddressCold(a), probe.is_cold);
+    try std.testing.expect(probe.is_cold);
+    _ = try j.loadAccountWithCode(a);
+    try std.testing.expect(j.callTargetProbe(a).account != null);
+}

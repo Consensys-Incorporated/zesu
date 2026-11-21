@@ -104,21 +104,26 @@ fn callImpl(
         }
     }
 
-    const pre_is_cold = h.isAddressCold(target_addr);
     // transfers_value only depends on the stack value — no account load needed.
     const transfers_value = has_value and value > 0;
-    // Lower-bound pre-check before any DB load, mirroring the execution-specs gas check that
-    // precedes the state access, so an unaffordable target is never read and needs no witness
-    // proof. Assuming the account exists keeps the bound under the exact cost, so this only
-    // fires when the call runs out of gas either way.
-    const min_cost = gas_costs.getCallGasCost(spec, pre_is_cold, transfers_value, true);
-    if (ctx.interpreter.gas.remaining < min_cost) {
-        ctx.interpreter.halt(.out_of_gas);
-        return;
-    }
+    // One lookup answers the coldness check and, for a target already accessed in this
+    // transaction, replaces the load.
+    const probe = h.callTargetProbe(target_addr);
+    const pre_is_cold = probe.is_cold;
+    const callee_info = if (probe.account) |acc| h.warmAccountInfoWithCode(acc) else blk: {
+        // Lower-bound pre-check before any DB load, mirroring the execution-specs gas check that
+        // precedes the state access, so an unaffordable target is never read and needs no witness
+        // proof. Assuming the account exists keeps the bound under the exact cost, so this only
+        // fires when the call runs out of gas either way.
+        const min_cost = gas_costs.getCallGasCost(spec, pre_is_cold, transfers_value, true);
+        if (ctx.interpreter.gas.remaining < min_cost) {
+            ctx.interpreter.halt(.out_of_gas);
+            return;
+        }
 
-    // Load target account info (warm/cold, emptiness) and code (for EIP-7702) in one lookup.
-    const callee_info = h.accountInfoWithCode(target_addr);
+        // Load target account info (warm/cold, emptiness) and code (for EIP-7702) in one lookup.
+        break :blk h.accountInfoWithCode(target_addr);
+    };
     const is_cold = if (callee_info) |info| info.is_cold else pre_is_cold;
     // G_NEWACCOUNT applies to the ETH *recipient*, not the code source.
     // For CALLCODE/DELEGATECALL, ETH goes to self (always exists). Otherwise ETH goes to target_addr.

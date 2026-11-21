@@ -365,6 +365,9 @@ pub const JournaledAccount = struct {
 /// Result of `JournalInner.sloadProbe`.
 pub const SloadProbe = struct { value: ?primitives.StorageValue, is_cold: bool };
 
+/// Result of `JournalInner.callTargetProbe`.
+pub const CallTargetProbe = struct { account: ?*const state.Account, is_cold: bool };
+
 /// Inner journal evm_state that contains journal and evm_state changes.
 ///
 /// Spec Id is a essential information for the Journal.
@@ -925,6 +928,19 @@ pub const JournalInner = struct {
         return self.warm_addresses.isCold(address);
     }
 
+    /// A CALL-family opcode's pre-charge probe, in one lookup and WITHOUT loading from the
+    /// database. An account already accessed in this transaction with its code loaded is
+    /// returned: it is warm, and loading it again would change nothing. Otherwise `is_cold`
+    /// is what `isAddressCold` reports.
+    pub fn callTargetProbe(self: *const JournalInner, address: primitives.Address) CallTargetProbe {
+        if (self.evm_state.getPtr(address)) |acct| {
+            if (!acct.isColdTransactionId(self.transaction_id)) {
+                return .{ .account = if (acct.info.code != null) acct else null, .is_cold = false };
+            }
+        }
+        return .{ .account = null, .is_cold = self.warm_addresses.isCold(address) };
+    }
+
     pub fn loadAccountOptional(self: *JournalInner, db: anytype, address: primitives.Address, load_code: bool, skip_cold_load: bool) !StateLoad(*const state.Account) {
         const load = try self.loadAccountMutOptionalCode(db, address, load_code, skip_cold_load);
         return StateLoad(*const state.Account).new(load.data.account, load.is_cold);
@@ -1270,6 +1286,10 @@ pub fn Journal(comptime DB: type) type {
 
         pub fn loadAccountMutOptionalCode(self: *@This(), address: primitives.Address, load_code: bool, skip_cold_load: bool) !StateLoad(JournaledAccount) {
             return self.inner.loadAccountMutOptionalCode(self.getDbMut(), address, load_code, skip_cold_load);
+        }
+
+        pub fn callTargetProbe(self: *const @This(), address: primitives.Address) CallTargetProbe {
+            return self.inner.callTargetProbe(address);
         }
 
         pub fn loadAccountWithCode(self: *@This(), address: primitives.Address) !StateLoad(*const state.Account) {
