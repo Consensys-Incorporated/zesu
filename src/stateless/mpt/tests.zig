@@ -1290,3 +1290,37 @@ test "verifyProofIndexed: a branch with a malformed off-path embedded child is r
     try index.put(keccak256(ok_root), ok_root);
     try std.testing.expectEqualStrings("value", (try mpt.verifyProofIndexed(keccak256(ok_root), pathTestKey(1), &index)).?);
 }
+
+test "hashNode: plain keccak256 at every length class, including the memoized key lengths" {
+    var buf: [200]u8 = undefined;
+    for (&buf, 0..) |*b, i| b.* = @truncate(i *% 31 +% 7);
+    for ([_]usize{ 0, 1, 20, 31, 32, 33, 136, 200 }) |len| {
+        var want: [32]u8 = undefined;
+        std.crypto.hash.sha3.Keccak256.hash(buf[0..len], &want, .{});
+        // Twice: a 20/32-byte input must hash the same whether or not the memo has seen it.
+        try std.testing.expectEqualSlices(u8, &want, &mpt.hashNode(buf[0..len]));
+        try std.testing.expectEqualSlices(u8, &want, &mpt.keccak256(buf[0..len]));
+        try std.testing.expectEqualSlices(u8, &want, &mpt.hashNode(buf[0..len]));
+    }
+    try std.testing.expectEqualSlices(u8, &KECCAK_EMPTY, &mpt.hashNode(&.{}));
+}
+
+test "buildNodeIndex: every pool node is found by its keccak256; a repeated node keeps one entry" {
+    const a = [_]u8{0xc1} ++ @as([40]u8, @splat(0x80));
+    const b = [_]u8{0xc2} ++ @as([32]u8, @splat(0x11));
+    const c: [32]u8 = @splat(0x33); // as long as a memoized key
+    const a_again = a;
+    var index = try buildNodeIndex(std.testing.allocator, &.{ &a, &b, &c, &a_again });
+    defer index.deinit();
+    try std.testing.expectEqual(@as(u32, 3), index.count());
+    for ([_][]const u8{ &a, &b, &c }) |node_bytes| {
+        var h: [32]u8 = undefined;
+        std.crypto.hash.sha3.Keccak256.hash(node_bytes, &h, .{});
+        try std.testing.expectEqualSlices(u8, node_bytes, index.get(h).?);
+    }
+    // The later duplicate wins, as with a plain put.
+    var ha: [32]u8 = undefined;
+    std.crypto.hash.sha3.Keccak256.hash(&a, &ha, .{});
+    try std.testing.expectEqual(@as([*]const u8, &a_again), index.get(ha).?.ptr);
+    try std.testing.expect(index.get(@as([32]u8, @splat(0))) == null);
+}
