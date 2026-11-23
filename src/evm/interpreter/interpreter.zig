@@ -1020,21 +1020,40 @@ fn runDispatch(
             continue :sw opcodeAt(code, r.pc);
         },
         // ADDRESS, CALLER, CALLVALUE, CALLDATASIZE, CODESIZE, PC, MSIZE: Frontier,
-        // G_BASE in every fork, one value pushed. One arm, not seven: each extra arm
-        // is another predecessor of the dispatch tail, and past LLVM's
-        // tail-duplication limit every inlined arm pays a jump to a shared tail.
-        0x30, 0x33, 0x34, 0x36, 0x38, 0x58, 0x59 => |op| {
+        // G_BASE in every fork, one value pushed.
+        0x30 => { // ADDRESS
             r.pc += 1;
-            switch (op) {
-                0x38 => if (!pushReg(self, &r, gas_costs.G_BASE, code_len)) return,
-                0x58 => if (!pushReg(self, &r, gas_costs.G_BASE, r.pc - 1)) return,
-                0x30 => if (!pushReg(self, &r, gas_costs.G_BASE, host_mod.addressToU256(self.input.target))) return,
-                0x33 => if (!pushReg(self, &r, gas_costs.G_BASE, host_mod.addressToU256(self.input.caller))) return,
-                0x34 => if (!pushReg(self, &r, gas_costs.G_BASE, self.input.value)) return,
-                0x36 => if (!pushReg(self, &r, gas_costs.G_BASE, self.input.data.len)) return,
-                0x59 => if (!pushReg(self, &r, gas_costs.G_BASE, self.memory.size())) return,
-                else => unreachable,
-            }
+            if (!pushReg(self, &r, gas_costs.G_BASE, host_mod.addressToU256(self.input.target))) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x33 => { // CALLER
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, host_mod.addressToU256(self.input.caller))) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x34 => { // CALLVALUE
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, self.input.value)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x36 => { // CALLDATASIZE
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, self.input.data.len)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x38 => { // CODESIZE
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, code_len)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x58 => { // PC
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, r.pc - 1)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x59 => { // MSIZE
+            r.pc += 1;
+            if (!pushReg(self, &r, gas_costs.G_BASE, self.memory.size())) return;
             continue :sw opcodeAt(code, r.pc);
         },
         // Cold path: table lookup + indirect call. Fork-gated opcodes (TLOAD/TSTORE
