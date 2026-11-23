@@ -558,10 +558,26 @@ inline fn opcodeAt(code: []const u8, pc: usize) u8 {
 const Regs = struct {
     pc: usize,
     gas: u64,
-    /// Stack length.
+    /// Stack length. Every depth check compares this.
     sp: usize,
-    /// Stack base; the backing store is fixed for the frame.
-    sb: [*]primitives.U256,
+    /// One past the top stack word (`stack.data.ptr + sp`), so an arm addresses its
+    /// operands at fixed offsets. Kept in step with `sp` by `grow`/`shrink`.
+    top: [*]primitives.U256,
+
+    /// The `n`-th word from the top (1 = top).
+    inline fn at(r: *const Regs, n: usize) *primitives.U256 {
+        return &(r.top - n)[0];
+    }
+
+    inline fn grow(r: *Regs) void {
+        r.sp += 1;
+        r.top += 1;
+    }
+
+    inline fn shrink(r: *Regs, n: usize) void {
+        r.sp -= n;
+        r.top -= n;
+    }
 };
 
 inline fn spill(self: *Interpreter, r: *const Regs) void {
@@ -574,6 +590,7 @@ inline fn reload(self: *Interpreter, r: *Regs) void {
     r.pc = self.bytecode.pc;
     r.gas = self.gas.remaining;
     r.sp = self.stack.length;
+    r.top = self.stack.data.ptr + r.sp;
 }
 
 /// Halt from an inlined arm. Errors consume all gas, as `halt` does.
@@ -600,10 +617,10 @@ inline fn binop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn
         fail(self, r, .stack_underflow);
         return false;
     }
-    const a = r.sb[r.sp - 1];
-    const b = r.sb[r.sp - 2];
-    r.sp -= 1;
-    r.sb[r.sp - 1] = f(a, b);
+    const a = r.at(1).*;
+    const b = r.at(2).*;
+    r.shrink(1);
+    r.at(1).* = f(a, b);
     return true;
 }
 
@@ -614,7 +631,7 @@ inline fn unop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn 
         fail(self, r, .stack_underflow);
         return false;
     }
-    r.sb[r.sp - 1] = f(r.sb[r.sp - 1]);
+    r.at(1).* = f(r.at(1).*);
     return true;
 }
 
@@ -625,8 +642,8 @@ inline fn pushReg(self: *Interpreter, r: *Regs, comptime cost: u64, v: primitive
         fail(self, r, .stack_overflow);
         return false;
     }
-    r.sb[r.sp] = v;
-    r.sp += 1;
+    r.top[0] = v;
+    r.grow();
     return true;
 }
 
@@ -710,6 +727,8 @@ fn runDispatch(
     ctx: *InstructionContext,
     comptime check_pending: bool,
 ) void {
+    // The inline PUSH/DUP/SWAP prongs expand 64 arms, each with inlined helper calls.
+    @setEvalBranchQuota(4000);
     if (!self.bytecode.isNotEnd()) return;
     // Resolved once per frame (see opcodeAt) from the zero-padded executable copy, so
     // neither opcode fetch nor PUSH immediates check bounds.
@@ -738,7 +757,7 @@ fn runDispatch(
         .pc = self.bytecode.pc,
         .gas = self.gas.remaining,
         .sp = self.stack.length,
-        .sb = self.stack.data.ptr,
+        .top = self.stack.data.ptr + self.stack.length,
     };
 
     // Inlined arms return on any halt (through `fail`), so they continue without
@@ -797,7 +816,7 @@ fn runDispatch(
                 fail(self, &r, .stack_underflow);
                 return;
             }
-            const offset = r.sb[r.sp - 1];
+            const offset = r.at(1).*;
             const data = self.input.data;
             var word: [32]u8 = @splat(0);
             if (offset < data.len) {
@@ -805,7 +824,7 @@ fn runDispatch(
                 const n = @min(data.len - off, 32);
                 @memcpy(word[0..n], data[off..][0..n]);
             }
-            r.sb[r.sp - 1] = primitives.readBe(primitives.U256, &word);
+            r.at(1).* = primitives.readBe(primitives.U256, &word);
             continue :sw opcodeAt(code, r.pc);
         },
         0x14 => { // EQ
@@ -868,7 +887,7 @@ fn runDispatch(
                 fail(self, &r, .stack_underflow);
                 return;
             }
-            r.sp -= 1;
+            r.shrink(1);
             continue :sw opcodeAt(code, r.pc);
         },
         // MLOAD/MSTORE stay in registers when the word is already inside memory (no
@@ -876,20 +895,20 @@ fn runDispatch(
         // handler, which bills memory expansion through `self.gas`.
         0x51 => { // MLOAD
             r.pc += 1;
-            if (r.sp >= 1 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.sb[r.sp - 1])) {
+            if (r.sp >= 1 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.at(1).*)) {
                 r.gas -= gas_costs.G_VERYLOW;
-                const off: usize = @intCast(r.sb[r.sp - 1]);
-                r.sb[r.sp - 1] = primitives.readBe(primitives.U256, self.memory.buffer.items[off..][0..32]);
+                const off: usize = @intCast(r.at(1).*);
+                r.at(1).* = primitives.readBe(primitives.U256, self.memory.buffer.items[off..][0..32]);
             } else if (!viaSelf(self, &r, gas_costs.G_VERYLOW, opcodes.opMload, .{ctx})) return;
             continue :sw opcodeAt(code, r.pc);
         },
         0x52 => { // MSTORE
             r.pc += 1;
-            if (r.sp >= 2 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.sb[r.sp - 1])) {
+            if (r.sp >= 2 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.at(1).*)) {
                 r.gas -= gas_costs.G_VERYLOW;
-                const off: usize = @intCast(r.sb[r.sp - 1]);
-                primitives.writeBe(primitives.U256, self.memory.buffer.items[off..][0..32], r.sb[r.sp - 2]);
-                r.sp -= 2;
+                const off: usize = @intCast(r.at(1).*);
+                primitives.writeBe(primitives.U256, self.memory.buffer.items[off..][0..32], r.at(2).*);
+                r.shrink(2);
             } else if (!viaSelf(self, &r, gas_costs.G_VERYLOW, opcodes.opMstore, .{ctx})) return;
             continue :sw opcodeAt(code, r.pc);
         },
@@ -908,8 +927,8 @@ fn runDispatch(
                 fail(self, &r, .stack_underflow);
                 return;
             }
-            r.sp -= 1;
-            const d = jumpTarget(self, r.sb[r.sp]) orelse {
+            r.shrink(1);
+            const d = jumpTarget(self, r.top[0]) orelse {
                 fail(self, &r, .invalid_jump);
                 return;
             };
@@ -924,9 +943,9 @@ fn runDispatch(
                 fail(self, &r, .stack_underflow);
                 return;
             }
-            const dest = r.sb[r.sp - 1];
-            const cond = r.sb[r.sp - 2];
-            r.sp -= 2;
+            const dest = r.at(1).*;
+            const cond = r.at(2).*;
+            r.shrink(2);
             if (cond != 0) {
                 const d = jumpTarget(self, dest) orelse {
                     fail(self, &r, .invalid_jump);
@@ -955,11 +974,11 @@ fn runDispatch(
             // Immediates past the end read the zero padding.
             @memcpy(buf[32 - n ..], code[r.pc..][0..n]);
             const U = primitives.U256;
-            r.sb[r.sp] = (@as(U, std.mem.readInt(u64, buf[0..8], .big)) << 192) |
+            r.top[0] = (@as(U, std.mem.readInt(u64, buf[0..8], .big)) << 192) |
                 (@as(U, std.mem.readInt(u64, buf[8..16], .big)) << 128) |
                 (@as(U, std.mem.readInt(u64, buf[16..24], .big)) << 64) |
                 @as(U, std.mem.readInt(u64, buf[24..32], .big));
-            r.sp += 1;
+            r.grow();
             r.pc += n;
             continue :sw opcodeAt(code, r.pc);
         },
@@ -976,8 +995,8 @@ fn runDispatch(
                 fail(self, &r, .stack_overflow);
                 return;
             }
-            r.sb[r.sp] = r.sb[r.sp - n];
-            r.sp += 1;
+            r.top[0] = r.at(n).*;
+            r.grow();
             continue :sw opcodeAt(code, r.pc);
         },
         // SWAP1..SWAP16: comptime N folds the depth checks.
@@ -989,9 +1008,9 @@ fn runDispatch(
                 fail(self, &r, .stack_underflow);
                 return;
             }
-            const t = r.sb[r.sp - 1];
-            r.sb[r.sp - 1] = r.sb[r.sp - 1 - n];
-            r.sb[r.sp - 1 - n] = t;
+            const t = r.at(1).*;
+            r.at(1).* = r.at(n + 1).*;
+            r.at(n + 1).* = t;
             continue :sw opcodeAt(code, r.pc);
         },
         0x5A => { // GAS: pushes the gas left after its own charge
@@ -1001,8 +1020,8 @@ fn runDispatch(
                 fail(self, &r, .stack_overflow);
                 return;
             }
-            r.sb[r.sp] = r.gas;
-            r.sp += 1;
+            r.top[0] = r.gas;
+            r.grow();
             continue :sw opcodeAt(code, r.pc);
         },
         0x3D => { // RETURNDATASIZE (EIP-211, Byzantium)
