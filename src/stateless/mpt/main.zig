@@ -52,21 +52,20 @@ pub fn keccak256(data: []const u8) [32]u8 {
 
 /// Hash → node-bytes map built once from the witness node pool (buildNodeIndex), used by
 /// the *Indexed functions and batchUpdateIndexed.
-pub const NodeIndex = std.HashMap([32]u8, []const u8, primitives.HashContext, 80);
+pub const NodeIndex = @import("node_index.zig").NodeIndex;
 
-/// Values slice into `pool`, which must outlive the index. Caller owns the map.
+/// Values slice into `pool`, which must outlive the index. Caller owns the index.
 pub fn buildNodeIndex(allocator: std.mem.Allocator, pool: []const []const u8) !NodeIndex {
     var index = NodeIndex.init(allocator);
-    try index.ensureTotalCapacity(@intCast(pool.len));
+    errdefer index.deinit();
+    try index.ensureTotalCapacity(pool.len);
     for (pool) |node_bytes| {
-        const h = keccak256(node_bytes);
-        index.putAssumeCapacity(h, node_bytes);
+        const e = index.addOneAssumeCapacity();
+        accel.keccak256(node_bytes, &e.hash);
+        e.bytes = node_bytes;
+        index.linkLast();
     }
     return index;
-}
-
-fn findNodeInIndex(index: *const NodeIndex, hash: primitives.Hash) ?[]const u8 {
-    return index.get(hash);
 }
 
 /// The witness index plus the nodes one batch update creates. The witness index
@@ -75,7 +74,7 @@ const NodeView = struct {
     witness: *const NodeIndex,
     created: NodeIndex,
 
-    fn get(self: *const NodeView, hash: primitives.Hash) ?[]const u8 {
+    fn get(self: *const NodeView, hash: *const [32]u8) ?[]const u8 {
         return self.witness.get(hash) orelse self.created.get(hash);
     }
 };
@@ -360,7 +359,7 @@ pub fn verifyProofIndexed(
     while (true) {
         const node_rlp: []const u8 = switch (expected) {
             .hash => |h| blk: {
-                const found = findNodeInIndex(index, h.*) orelse return error.InvalidProof;
+                const found = index.get(h) orelse return error.InvalidProof;
                 // A node shorter than a hash is embedded in its parent, so only the root
                 // is referenced by hash regardless of its length.
                 if (pos > 0 and found.len < 32) return error.InvalidNode;
@@ -708,7 +707,7 @@ pub fn batchUpdateIndexed(
     const root_rlp: []const u8 = if (std.mem.eql(u8, &root, &EMPTY_TRIE_HASH))
         &.{0x80}
     else
-        nodes.get(root) orelse return error.InvalidProof;
+        nodes.get(&root) orelse return error.InvalidProof;
     const new_root_rlp = try batchUpdateNodeIndexed(alloc, root_rlp, sorted_changes, 0, &nodes);
     return commitRoot(new_root_rlp);
 }
@@ -801,7 +800,7 @@ fn batchUpdateNodeIndexed(
 
                 const child_rlp: []const u8 = switch (b.children[nib]) {
                     .empty => &.{0x80},
-                    .hash => |h| nodes.get(h.*) orelse return error.InvalidProof,
+                    .hash => |h| nodes.get(h) orelse return error.InvalidProof,
                     .inline_node => |il| il,
                 };
                 const new_child_rlp = try batchUpdateNodeIndexed(alloc, child_rlp, changes[i..j], depth + 1, nodes);
@@ -856,7 +855,7 @@ fn batchUpdateNodeIndexed(
 fn updResolveRefExIndexed(ref: node.NodeRef, nodes: *const NodeView) MptError![]const u8 {
     return switch (ref) {
         .empty => &.{0x80},
-        .hash => |h| nodes.get(h.*) orelse return error.InvalidProof,
+        .hash => |h| nodes.get(h) orelse return error.InvalidProof,
         .inline_node => |b| b,
     };
 }
@@ -948,7 +947,7 @@ const BranchSlots = struct {
         const slot = node_rlp[self.at[nib]..self.at[nib + 1]];
         return switch (slot[0]) {
             0x80 => &EMPTY_NODE_RLP,
-            0xa0 => nodes.get(slot[1..33].*) orelse return error.InvalidProof,
+            0xa0 => nodes.get(slot[1..33]) orelse return error.InvalidProof,
             else => slot,
         };
     }
@@ -1633,9 +1632,7 @@ fn collapseIndexed(
     // Resolve the child's actual RLP bytes.
     const child_bytes: []const u8 = blk: {
         if (child_enc.len == 33 and child_enc[0] == 0xa0) {
-            var h: [32]u8 = undefined;
-            @memcpy(&h, child_enc[1..33]);
-            const found = nodes.get(h) orelse return error.InvalidProof;
+            const found = nodes.get(child_enc[1..33]) orelse return error.InvalidProof;
             if (found.len < 32) return error.InvalidNode;
             break :blk found;
         }
@@ -1985,6 +1982,7 @@ test {
     _ = @import("./tests.zig");
     _ = @import("./rlp_tests.zig");
     _ = @import("./node_tests.zig");
+    _ = @import("./node_index_tests.zig");
 }
 
 const Mpt = @This();
