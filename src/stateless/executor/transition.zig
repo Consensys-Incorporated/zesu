@@ -38,7 +38,6 @@ pub const Receipt = input.Receipt;
 
 pub const TransitionResult = struct {
     alloc: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount),
-    deleted_accounts: []input.Address,
     receipts: []Receipt,
     cumulative_gas: u64,
     block_bloom: input.Bloom,
@@ -692,6 +691,36 @@ pub fn transitionWithContext(
     contracts: SystemContracts,
     reward: i64,
 ) !TransitionResult {
+    return transitionImpl(true, arena, ctx, pre_alloc_in, env, txs, spec, chain_id, contracts, reward);
+}
+
+/// As transitionWithContext with an empty pre-alloc, but the post-state stays in the
+/// context's journal (see output.computeStateRootFromJournal): the result's `alloc` is empty.
+pub fn transitionKeepingJournal(
+    arena: std.mem.Allocator,
+    ctx: anytype,
+    env: input.Env,
+    txs: []input.TxInput,
+    spec: primitives.SpecId,
+    chain_id: u64,
+    contracts: SystemContracts,
+    reward: i64,
+) !TransitionResult {
+    return transitionImpl(false, arena, ctx, .empty, env, txs, spec, chain_id, contracts, reward);
+}
+
+fn transitionImpl(
+    comptime extract_post_state: bool,
+    arena: std.mem.Allocator,
+    ctx: anytype,
+    pre_alloc_in: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount),
+    env: input.Env,
+    txs: []input.TxInput,
+    spec: primitives.SpecId,
+    chain_id: u64,
+    contracts: SystemContracts,
+    reward: i64,
+) !TransitionResult {
     var instructions = handler_mod.Instructions.new(spec);
     var precompiles = handler_mod.Precompiles.new(spec);
 
@@ -1289,28 +1318,8 @@ pub fn transitionWithContext(
     if (tracker) |*t| t.detectAndRecord(txs.len + 1, ctx, txs.len);
 
     // ── Extract post-state ────────────────────────────────────────────────────
-    const post_alloc = try extractPostState(arena, pre_alloc_in, ctx, spec);
-
-    // Collect selfdestructed accounts for delta-root deletion.
-    // EIP-8246 (Amsterdam+): a self-destructed account with a preserved non-zero balance
-    // is NOT deleted from the trie (it survives as a cleared account); only truly-empty
-    // (zero-balance) self-destructs are removed.
-    const amsterdam_no_burn = primitives.isEnabledIn(spec, .amsterdam);
-    var deleted = std.ArrayListUnmanaged(input.Address).empty;
-    {
-        var del_it = ctx.journaled_state.inner.evm_state.iterator();
-        while (del_it.next()) |e| {
-            if (e.value_ptr.*.status.self_destructed) {
-                if (amsterdam_no_burn and e.value_ptr.*.info.balance != 0) continue;
-                try deleted.append(arena, e.key_ptr.*);
-            } else if (e.value_ptr.*.status.touched and !e.value_ptr.*.status.loaded_as_not_existing and !post_alloc.contains(e.key_ptr.*)) {
-                // An account that existed and ends the block empty (EIP-161), such as one
-                // self-destructed and then touched again by a zero-amount withdrawal.
-                // Untouched (merely read) accounts keep their leaf.
-                try deleted.append(arena, e.key_ptr.*);
-            }
-        }
-    }
+    const post_alloc: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount) =
+        if (extract_post_state) try extractPostState(arena, pre_alloc_in, ctx, spec) else .empty;
 
     const bal_hash: ?[32]u8 = if (tracker) |*t| try t.computeHash(arena, ctx, env.gas_limit) else null;
 
@@ -1327,7 +1336,6 @@ pub fn transitionWithContext(
 
     return TransitionResult{
         .alloc = post_alloc,
-        .deleted_accounts = try deleted.toOwnedSlice(arena),
         .receipts = try receipts.toOwnedSlice(arena),
         .cumulative_gas = @max(cumulative_gas, block_state_gas),
         .block_bloom = block_bloom,

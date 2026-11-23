@@ -11,7 +11,11 @@ const input = @import("executor_types");
 const database_mod = @import("database");
 const SystemContracts = @import("input").SystemContracts;
 
+const mpt = @import("mpt");
+const db_mod = @import("db");
+
 const transition_mod = @import("./transition.zig");
+const output_mod = @import("./output.zig");
 const transitionWithContext = transition_mod.transitionWithContext;
 const TransitionResult = transition_mod.TransitionResult;
 
@@ -440,10 +444,11 @@ test "a post-block system call whose reads are provable succeeds" {
 }
 
 // A witness holding an empty account (impossible after EIP-7523, but a witness can
-// carry one) and a recipient whose code reads its balance: BALANCE(EMPTY) POP STOP.
+// carry one) and a recipient whose code reads that account's balance and writes a slot:
+// BALANCE(EMPTY) POP, SSTORE(1, 7), STOP.
 const EmptyAccountDb = struct {
     const EMPTY: input.Address = @splat(0x44);
-    const CODE = [_]u8{0x73} ++ EMPTY ++ [_]u8{ 0x31, 0x50, 0x00 };
+    const CODE = [_]u8{0x73} ++ EMPTY ++ [_]u8{ 0x31, 0x50, 0x60, 0x07, 0x60, 0x01, 0x55, 0x00 };
 
     pub fn basic(_: *@This(), address: input.Address) !?state_mod.AccountInfo {
         var info = state_mod.AccountInfo.default();
@@ -469,9 +474,32 @@ const EmptyAccountDb = struct {
     }
 };
 
-fn deletesEmptyAccount(withdrawals: []const input.Withdrawal) !bool {
+// Pre-state as computeStateRootFromJournal sees it: the empty account's proven leaf when
+// the trie holds one, nothing else (so every other account is written, storage from scratch).
+const EmptyAccountOriginals = struct {
+    in_trie: bool,
+
+    pub fn originalAccount(self: @This(), address: input.Address) ?db_mod.WitnessDatabase.OriginalAccount {
+        if (!self.in_trie or !std.mem.eql(u8, &address, &EmptyAccountDb.EMPTY)) return null;
+        return .{ .storage_root = mpt.builder.EMPTY_TRIE_HASH, .exists = true };
+    }
+};
+
+const JournalRootCase = struct {
+    /// State root computed from the journal over the pre-state trie.
+    from_journal: primitives.Hash,
+    /// The same block's post-state as extractPostState gives it, built from scratch.
+    extracted: primitives.Hash,
+    /// As `extracted`, with the empty account's leaf added.
+    extracted_with_empty: primitives.Hash,
+};
+
+/// Runs one transaction to the recipient, plus `withdrawals`, over a pre-state trie that is
+/// empty or holds only the empty account's leaf.
+fn journalRootCase(empty_in_trie: bool, withdrawals: []const input.Withdrawal) !JournalRootCase {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
+    const arena = arena_state.allocator();
 
     var txs = [_]input.TxInput{.{ .from = TEST_SENDER, .to = TEST_RECIPIENT, .nonce = 0, .gas = 100_000, .gas_price = 1 }};
     var env = testEnv();
@@ -479,19 +507,51 @@ fn deletesEmptyAccount(withdrawals: []const input.Withdrawal) !bool {
     var ctx = context_mod.Context(EmptyAccountDb).new(.{}, primitives.SpecId.shanghai);
     defer ctx.journaled_state.deinit();
     ctx.block = transition_mod.buildBlockEnv(env, primitives.SpecId.shanghai);
-    const result = try transitionWithContext(arena_state.allocator(), &ctx, .{}, env, &txs, primitives.SpecId.shanghai, 1, SystemContracts.forChainId(1), 0);
+    var result = try transitionWithContext(arena, &ctx, .{}, env, &txs, primitives.SpecId.shanghai, 1, SystemContracts.forChainId(1), 0);
     try std.testing.expectEqual(context_mod.ContextError.ok, ctx.ctx_error);
-    for (result.deleted_accounts) |a| {
-        if (std.mem.eql(u8, &a, &EmptyAccountDb.EMPTY)) return true;
+
+    // The empty account's leaf, alone in a trie: [hex-prefix(key), [0, 0, EMPTY_TRIE_HASH, KECCAK_EMPTY]].
+    const leaf = [_]u8{ 0xf8, 0x6a, 0xa1, 0x20 } ++ mpt.keccak256(&EmptyAccountDb.EMPTY) ++
+        [_]u8{ 0xb8, 0x46, 0xf8, 0x44, 0x80, 0x80, 0xa0 } ++ mpt.builder.EMPTY_TRIE_HASH ++ [_]u8{0xa0} ++ primitives.KECCAK_EMPTY;
+    var index = mpt.NodeIndex.init(arena);
+    var pre_root: primitives.Hash = mpt.builder.EMPTY_TRIE_HASH;
+    if (empty_in_trie) {
+        pre_root = mpt.keccak256(&leaf);
+        try index.put(pre_root, &leaf);
     }
-    return false;
+
+    const from_journal = try output_mod.computeStateRootFromJournal(
+        arena,
+        pre_root,
+        &ctx.journaled_state.inner.evm_state,
+        primitives.SpecId.shanghai,
+        &index,
+        EmptyAccountOriginals{ .in_trie = empty_in_trie },
+    );
+    const extracted = try output_mod.computeStateRoot(arena, result.alloc, &.{});
+    try std.testing.expect(!result.alloc.contains(EmptyAccountDb.EMPTY));
+    try result.alloc.put(arena, EmptyAccountDb.EMPTY, .{});
+    const extracted_with_empty = try output_mod.computeStateRoot(arena, result.alloc, &.{});
+    if (empty_in_trie) {
+        var only_empty: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount) = .empty;
+        try only_empty.put(arena, EmptyAccountDb.EMPTY, .{});
+        try std.testing.expectEqual(pre_root, try output_mod.computeStateRoot(arena, only_empty, &.{}));
+    }
+    return .{ .from_journal = from_journal, .extracted = extracted, .extracted_with_empty = extracted_with_empty };
+}
+
+test "state root from the journal matches the extracted post-state built from scratch" {
+    const c = try journalRootCase(false, &.{});
+    try std.testing.expectEqual(c.extracted, c.from_journal);
 }
 
 test "an empty account the block only reads keeps its leaf" {
-    try std.testing.expect(!try deletesEmptyAccount(&.{}));
+    const c = try journalRootCase(true, &.{});
+    try std.testing.expectEqual(c.extracted_with_empty, c.from_journal);
 }
 
 test "an empty account touched by a zero-amount withdrawal is deleted" {
     const wd = [_]input.Withdrawal{.{ .index = 0, .validator_index = 0, .address = EmptyAccountDb.EMPTY, .amount = 0 }};
-    try std.testing.expect(try deletesEmptyAccount(&wd));
+    const c = try journalRootCase(true, &wd);
+    try std.testing.expectEqual(c.extracted, c.from_journal);
 }

@@ -1,4 +1,4 @@
-//! Post-execution commitments: state root (witness delta via computeStateRootDelta, or
+//! Post-execution commitments: state root (witness delta via computeStateRootFromJournal, or
 //! from scratch via computeStateRoot), receipts/transactions roots and the logs hash.
 const std = @import("std");
 const primitives = @import("primitives");
@@ -86,20 +86,21 @@ pub fn computeReceiptsRoot(
     return mpt_builder.trieRoot(alloc, items);
 }
 
-/// stateRoot for stateless execution: batch-applies all account changes in one sorted pass,
-/// visiting each shared branch node exactly once instead of once per account update.
+/// stateRoot for stateless execution, read from the journal's post-block state: batch-applies
+/// all account changes in one sorted pass, visiting each shared branch node exactly once.
 ///
-/// `pre_storage_roots` is the WitnessDatabase: it supplies pre-state storage roots and the
-/// witness-proven original accounts, so accounts the block left unchanged are skipped.
-pub fn computeStateRootDelta(
+/// `evm_state` is the journal's account map after the last transaction, withdrawals and
+/// system calls. `witness_db` is the WitnessDatabase: it supplies pre-state storage roots and
+/// the witness-proven original accounts, so accounts the block left unchanged are skipped.
+pub fn computeStateRootFromJournal(
     alloc: std.mem.Allocator,
     pre_state_root: [32]u8,
-    alloc_map: std.AutoHashMapUnmanaged(types.Address, types.AllocAccount),
-    deleted_accounts: []const types.Address,
+    evm_state: anytype,
+    spec: primitives.SpecId,
     index: *const mpt.NodeIndex,
-    pre_storage_roots: anytype,
+    witness_db: anytype,
 ) ![32]u8 {
-    const total = alloc_map.count() + deleted_accounts.len;
+    const total = evm_state.count();
     if (total == 0) return pre_state_root;
 
     // Every encoding and trie node built here is scratch: only the root hash outlives this
@@ -108,46 +109,127 @@ pub fn computeStateRootDelta(
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
+    const eip161 = primitives.isEnabledIn(spec, .spurious_dragon);
+    const amsterdam = primitives.isEnabledIn(spec, .amsterdam);
+
     const changes = try scratch.alloc(mpt.BatchChange, total);
     var n: usize = 0;
 
-    var it = alloc_map.iterator();
+    var it = evm_state.iterator();
     while (it.next()) |entry| {
         const addr = entry.key_ptr.*;
-        const acct = entry.value_ptr.*;
-        const pre_storage_root: ?[32]u8 = acct.pre_storage_root orelse
-            pre_storage_roots.storageRootFor(addr);
+        const account = entry.value_ptr;
+        const status = account.status;
 
-        const storage_root = try computeStorageRootBatch(scratch, acct, pre_storage_root, index);
-        const code_hash: [32]u8 = acct.code_hash orelse
-            if (acct.code.len > 0) mpt_builder.keccak256(acct.code) else KECCAK_EMPTY;
+        // Loaded as non-existent and never touched: nothing to write.
+        if (status.loaded_as_not_existing and !status.touched) continue;
+
+        const original = witness_db.originalAccount(addr);
+        const pre_storage_root: ?[32]u8 = if (original) |o| o.storage_root else null;
+
+        var nonce = account.info.nonce;
+        var code_hash: [32]u8 = account.info.code_hash;
+        var storage_root: [32]u8 = undefined;
+        if (status.self_destructed) {
+            // EIP-8246 (Amsterdam+): SELFDESTRUCT no longer burns. The account is cleared
+            // but keeps a non-zero balance; before that, and with a zero balance, it is removed.
+            if (!(amsterdam and account.info.balance != 0)) {
+                changes[n] = .{ .key = mpt_builder.keccak256(&addr), .value = null };
+                n += 1;
+                continue;
+            }
+            nonce = 0;
+            code_hash = KECCAK_EMPTY;
+            storage_root = pre_storage_root orelse mpt_builder.EMPTY_TRIE_HASH;
+        } else {
+            const storage = try journalStorageRoot(scratch, account, pre_storage_root, index);
+            storage_root = storage.root;
+            // EIP-161 (Spurious Dragon+): an empty account leaves the state. One that existed
+            // and was touched loses its leaf; one that was only read keeps it.
+            // TODO(EIP-8253): `storage.changed` counts only this block's changed slots, and
+            // EIP-161 emptiness ignores storage. The term can only differ from EIP-161 for
+            // a nonce-0, code-less account with storage; drop it once EIP-8253 retires them.
+            if (eip161 and nonce == 0 and account.info.balance == 0 and
+                std.mem.eql(u8, &code_hash, &KECCAK_EMPTY) and storage.changed == 0)
+            {
+                if (status.touched and !status.loaded_as_not_existing) {
+                    changes[n] = .{ .key = mpt_builder.keccak256(&addr), .value = null };
+                    n += 1;
+                }
+                continue;
+            }
+        }
 
         const has_code = !std.mem.eql(u8, &code_hash, &KECCAK_EMPTY);
-        const is_empty = acct.nonce == 0 and acct.balance == 0 and !has_code and
+        const is_empty = nonce == 0 and account.info.balance == 0 and !has_code and
             std.mem.eql(u8, &storage_root, &mpt_builder.EMPTY_TRIE_HASH);
 
         // An account the block left as the witness proved it needs no trie update: re-encoding
         // it would only rebuild its path and re-hash witness nodes whose hashes are known.
-        if (pre_storage_roots.originalAccount(addr)) |o| {
-            if (o.unchangedBy(acct.nonce, acct.balance, code_hash, storage_root, is_empty)) continue;
+        if (original) |o| {
+            if (o.unchangedBy(nonce, account.info.balance, code_hash, storage_root, is_empty)) continue;
         }
 
-        const addr_key = mpt_builder.keccak256(&addr);
-        const account_rlp: ?[]const u8 = if (is_empty)
-            null
-        else
-            try encodeAccountRlp(scratch, acct.nonce, acct.balance, storage_root, code_hash);
-
-        changes[n] = .{ .key = addr_key, .value = account_rlp };
-        n += 1;
-    }
-
-    for (deleted_accounts) |addr| {
-        changes[n] = .{ .key = mpt_builder.keccak256(&addr), .value = null };
+        changes[n] = .{
+            .key = mpt_builder.keccak256(&addr),
+            .value = if (is_empty)
+                null
+            else
+                try encodeAccountRlp(scratch, nonce, account.info.balance, storage_root, code_hash),
+        };
         n += 1;
     }
 
     return mpt.batchUpdateIndexed(scratch, pre_state_root, try sortChanges(scratch, changes[0..n]), index);
+}
+
+/// Storage root of a journal account after the block, and how many of its slots the block
+/// changed. With a pre-state root the changed slots are applied to it in one sorted pass (a
+/// zero value deletes); without one the trie is built from the non-zero changed slots.
+/// A created or wiped account takes every non-zero slot as changed.
+/// `alloc` must be an arena-like scratch allocator (see sortChanges): nothing allocated here is freed.
+fn journalStorageRoot(
+    alloc: std.mem.Allocator,
+    account: anytype,
+    pre_storage_root: ?[32]u8,
+    index: *const mpt.NodeIndex,
+) !struct { root: [32]u8, changed: usize } {
+    const fresh_storage = account.status.created or account.status.storage_wiped;
+    const loaded = account.storage.count();
+    var n: usize = 0;
+    var changes: []mpt.BatchChange = &.{};
+    if (loaded != 0) {
+        changes = try alloc.alloc(mpt.BatchChange, loaded);
+        var it = account.storage.iterator();
+        while (it.next()) |entry| {
+            const present: u256 = entry.value_ptr.present_value;
+            if (if (fresh_storage) present == 0 else present == entry.value_ptr.pre_block_value) continue;
+            var slot_key: [32]u8 = undefined;
+            primitives.writeBe(u256, &slot_key, entry.key_ptr.*);
+            const val_enc: ?[]const u8 = if (present == 0) null else blk: {
+                const out = try alloc.alloc(u8, uintRlpLen(present));
+                _ = writeUintRlp(out, present);
+                break :blk out;
+            };
+            changes[n] = .{ .key = mpt.keccak256(&slot_key), .value = val_enc };
+            n += 1;
+        }
+    }
+
+    if (pre_storage_root) |old_root| {
+        if (n == 0) return .{ .root = old_root, .changed = 0 };
+        const root = try mpt.batchUpdateIndexed(alloc, old_root, try sortChanges(alloc, changes[0..n]), index);
+        return .{ .root = root, .changed = n };
+    }
+
+    const items = try alloc.alloc(mpt_builder.KV, n);
+    var i: usize = 0;
+    for (changes[0..n]) |*c| {
+        const value = c.value orelse continue;
+        items[i] = .{ .key = &c.key, .value = value };
+        i += 1;
+    }
+    return .{ .root = try mpt_builder.trieRoot(alloc, items[0..i]), .changed = n };
 }
 
 /// Orders changes by key, as std.mem.lessThan does. The keys are hashes, so the leading
@@ -226,39 +308,6 @@ pub fn computeStateRoot(
         i += 1;
     }
     return mpt_builder.trieRoot(alloc, items);
-}
-
-/// Batch storage root update: sorts all slot changes and applies them in one pass.
-/// `alloc` must be an arena-like scratch allocator (see sortChanges): nothing allocated here is freed.
-fn computeStorageRootBatch(
-    alloc: std.mem.Allocator,
-    account: types.AllocAccount,
-    pre_storage_root: ?[32]u8,
-    index: *const mpt.NodeIndex,
-) ![32]u8 {
-    const old_root = pre_storage_root orelse return computeStorageRootScratch(alloc, account);
-
-    const count = account.storage.count();
-    if (count == 0) return old_root;
-
-    const changes = try alloc.alloc(mpt.BatchChange, count);
-    var n: usize = 0;
-    var it = account.storage.iterator();
-    while (it.next()) |entry| {
-        var slot_key: [32]u8 = undefined;
-        primitives.writeBe(u256, &slot_key, entry.key_ptr.*);
-        const slot_hash = mpt.keccak256(&slot_key);
-        const val: u256 = entry.value_ptr.*;
-        const val_enc: ?[]const u8 = if (val == 0) null else blk: {
-            const out = try alloc.alloc(u8, uintRlpLen(val));
-            _ = writeUintRlp(out, val);
-            break :blk out;
-        };
-        changes[n] = .{ .key = slot_hash, .value = val_enc };
-        n += 1;
-    }
-
-    return mpt.batchUpdateIndexed(alloc, old_root, try sortChanges(alloc, changes[0..n]), index);
 }
 
 /// Scratch-build storage root from all non-zero slots (no witness pool needed).
