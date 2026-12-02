@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 // Core EVM primitive types, hash-map contexts, protocol constants and SpecId.
 pub const Address = [20]u8;
@@ -12,6 +13,40 @@ pub const U8 = u8;
 
 pub const StorageKey = U256;
 pub const StorageValue = U256;
+
+/// Big-endian bytes to an unsigned int. Ints wider than 64 bits are read a u64 word at a
+/// time: Zig 0.17 lowers `std.mem.readInt`/`@bitCast` between such an int and a byte array
+/// one byte at a time.
+pub inline fn readBe(comptime T: type, bytes: *const [@divExact(@bitSizeOf(T), 8)]u8) T {
+    const n = bytes.len;
+    comptime std.debug.assert(n <= 8 or n % 8 == 0);
+    if (n <= 8) return std.mem.readInt(T, bytes, .big);
+    var v: T = 0;
+    inline for (0..n / 8) |i| v = (v << 64) | std.mem.readInt(u64, bytes[i * 8 ..][0..8], .big);
+    return v;
+}
+
+/// Whether `writeBe` stores byte-swapped u64 words. That needs a one-instruction byte swap
+/// (rev8 from Zbb/Zbkb on RISC-V); without one, a shift and byte store per byte is cheaper
+/// than four software byte swaps.
+const be_word_writes = !builtin.cpu.arch.isRISCV() or
+    std.Target.riscv.featureSetHasAny(builtin.cpu.features, .{ .zbb, .zbkb });
+
+/// Unsigned int to big-endian bytes; the inverse of `readBe`. Ints wider than 64 bits are
+/// split into u64 words, then stored as byte-swapped words or byte by byte (`be_word_writes`).
+pub inline fn writeBe(comptime T: type, bytes: *[@divExact(@bitSizeOf(T), 8)]u8, v: T) void {
+    const n = bytes.len;
+    comptime std.debug.assert(n <= 8 or n % 8 == 0);
+    if (n <= 8) return std.mem.writeInt(T, bytes, v, .big);
+    inline for (0..n / 8) |i| {
+        const w: u64 = @truncate(v >> ((n / 8 - 1 - i) * 64));
+        if (be_word_writes) {
+            std.mem.writeInt(u64, bytes[i * 8 ..][0..8], w, .big);
+        } else {
+            inline for (0..8) |j| bytes[i * 8 + j] = @truncate(w >> (56 - 8 * j));
+        }
+    }
+}
 
 /// Fixed-size block moves through the ZisK DMA chip (plain @memcpy on other targets).
 pub const dma = @import("dma.zig");
@@ -424,11 +459,11 @@ pub const testing = struct {
         // the shape stops discriminating. `mid_word` is what covers `mid`.
         const Shape = enum { tail, prefixed_tail, lo_high_bits, mid_word, head_only };
         for (std.enums.values(Shape)) |shape| {
-            var seen = [_]bool{false} ** n;
+            var seen: [n]bool = @splat(false);
             var distinct_buckets: usize = 0;
 
             for (0..n) |i| {
-                var addr: Address = [_]u8{0} ** 20;
+                var addr: Address = @splat(0);
                 switch (shape) {
                     // 0x00..00_0001_00000000_00000000_000000XX
                     .tail => {

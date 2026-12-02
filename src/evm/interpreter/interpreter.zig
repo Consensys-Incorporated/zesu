@@ -56,8 +56,8 @@ pub const InputsImpl = struct {
 
     pub fn default() InputsImpl {
         return InputsImpl{
-            .caller = [_]u8{0} ** 20,
-            .target = [_]u8{0} ** 20,
+            .caller = @splat(0),
+            .target = @splat(0),
             .value = 0,
             .data = @as(primitives.Bytes, @constCast(&[_]u8{})),
             .gas_limit = 0,
@@ -187,8 +187,9 @@ pub const RuntimeFlags = struct {
 pub const ExtBytecode = struct {
     inner: bytecode.Bytecode,
     pc: usize,
-    /// Whether execution is still running (false after halt/stop/return)
-    continue_execution: bool,
+    /// 1 while execution runs, 0 after halt/stop/return. A `u8`, not `bool`: Zig 0.17 masks a
+    /// loaded `bool` to its low bit, and `isNotEnd` runs after every table-dispatched opcode.
+    continue_execution: u8,
     /// If true, deinit() will free the bytecode's heap allocations.
     /// CALL frames share bytecode with account state (DB) and must NOT free it.
     /// CREATE init-code frames and test frames own their bytecode.
@@ -199,7 +200,7 @@ pub const ExtBytecode = struct {
         return ExtBytecode{
             .inner = bytecode_data,
             .pc = 0,
-            .continue_execution = true,
+            .continue_execution = 1,
             .owns_bytecode = false,
         };
     }
@@ -210,7 +211,7 @@ pub const ExtBytecode = struct {
         return ExtBytecode{
             .inner = bytecode_data,
             .pc = 0,
-            .continue_execution = true,
+            .continue_execution = 1,
             .owns_bytecode = true,
         };
     }
@@ -219,7 +220,7 @@ pub const ExtBytecode = struct {
         return ExtBytecode{
             .inner = bytecode.Bytecode.new(),
             .pc = 0,
-            .continue_execution = true,
+            .continue_execution = 1,
             .owns_bytecode = false,
         };
     }
@@ -260,7 +261,7 @@ pub const ExtBytecode = struct {
     }
 
     pub fn isNotEnd(self: *const ExtBytecode) bool {
-        return self.continue_execution;
+        return self.continue_execution != 0;
     }
 
     pub fn getBytecode(self: ExtBytecode) bytecode.Bytecode {
@@ -415,7 +416,7 @@ pub const Interpreter = struct {
 
     /// Halt execution with the given result
     pub fn halt(self: *Interpreter, r: InstructionResult) void {
-        self.bytecode.continue_execution = false;
+        self.bytecode.continue_execution = 0;
         self.result = r;
         // EVM spec: all remaining gas is consumed on any error (OOG, invalid opcode, etc.).
         // Revert and success are NOT errors — they preserve remaining gas for refund/return.
@@ -798,13 +799,13 @@ fn runDispatch(
             }
             const offset = r.sb[r.sp - 1];
             const data = self.input.data;
-            var word: [32]u8 = [_]u8{0} ** 32;
+            var word: [32]u8 = @splat(0);
             if (offset < data.len) {
                 const off: usize = @intCast(offset);
                 const n = @min(data.len - off, 32);
                 @memcpy(word[0..n], data[off..][0..n]);
             }
-            r.sb[r.sp - 1] = std.mem.readInt(primitives.U256, &word, .big);
+            r.sb[r.sp - 1] = primitives.readBe(primitives.U256, &word);
             continue :sw opcodeAt(code, r.pc);
         },
         0x14 => { // EQ
@@ -878,7 +879,7 @@ fn runDispatch(
             if (r.sp >= 1 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.sb[r.sp - 1])) {
                 r.gas -= gas_costs.G_VERYLOW;
                 const off: usize = @intCast(r.sb[r.sp - 1]);
-                r.sb[r.sp - 1] = std.mem.readInt(primitives.U256, self.memory.buffer.items[off..][0..32], .big);
+                r.sb[r.sp - 1] = primitives.readBe(primitives.U256, self.memory.buffer.items[off..][0..32]);
             } else if (!viaSelf(self, &r, gas_costs.G_VERYLOW, opcodes.opMload, .{ctx})) return;
             continue :sw opcodeAt(code, r.pc);
         },
@@ -887,7 +888,7 @@ fn runDispatch(
             if (r.sp >= 2 and r.gas >= gas_costs.G_VERYLOW and inMemory(self, r.sb[r.sp - 1])) {
                 r.gas -= gas_costs.G_VERYLOW;
                 const off: usize = @intCast(r.sb[r.sp - 1]);
-                std.mem.writeInt(primitives.U256, self.memory.buffer.items[off..][0..32], r.sb[r.sp - 2], .big);
+                primitives.writeBe(primitives.U256, self.memory.buffer.items[off..][0..32], r.sb[r.sp - 2]);
                 r.sp -= 2;
             } else if (!viaSelf(self, &r, gas_costs.G_VERYLOW, opcodes.opMstore, .{ctx})) return;
             continue :sw opcodeAt(code, r.pc);
@@ -950,7 +951,7 @@ fn runDispatch(
                 fail(self, &r, .stack_overflow);
                 return;
             }
-            var buf: [32]u8 = .{0} ** 32;
+            var buf: [32]u8 = @splat(0);
             // Immediates past the end read the zero padding.
             @memcpy(buf[32 - n ..], code[r.pc..][0..n]);
             const U = primitives.U256;
