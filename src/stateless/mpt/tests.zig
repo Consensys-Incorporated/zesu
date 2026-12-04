@@ -578,7 +578,7 @@ test "batchUpdateIndexed: shared NodeIndex stays valid after scratch is freed" {
 
     // Block 1 left the index exactly as built from the witness.
     try std.testing.expectEqual(@as(u32, witness.len), index.count());
-    for (witness) |w| try std.testing.expectEqual(w.ptr, index.get(keccak256(w)).?.ptr);
+    for (witness) |w| try std.testing.expectEqual(w.ptr, index.get(&keccak256(w)).?.ptr);
 
     // Free block 1's scratch.
     @memset(&scratch_buf, 0xAA);

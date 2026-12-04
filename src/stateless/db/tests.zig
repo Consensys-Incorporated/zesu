@@ -726,7 +726,9 @@ test "basic serves a repeat read from the cache without re-verifying" {
     try std.testing.expectEqual(@as(u256, 900), first.balance);
 
     // Drop the proof: a second basic() can only succeed from the cache.
-    try std.testing.expect(idx.remove(w.state_root));
+    try std.testing.expect(idx.get(&w.state_root) != null);
+    idx.deinit();
+    idx = mpt.NodeIndex.init(ALLOC);
     const second = (try wdb.basic(address)).?;
     try std.testing.expectEqual(first.nonce, second.nonce);
     try std.testing.expectEqual(first.balance, second.balance);
