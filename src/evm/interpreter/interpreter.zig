@@ -630,6 +630,18 @@ inline fn pushReg(self: *Interpreter, r: *Regs, comptime cost: u64, v: primitive
     return true;
 }
 
+/// MOD (n = 2), ADDMOD or MULMOD (n = 3) on the stack words in place.
+inline fn modop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime n: usize, comptime op: opcodes.arithmetic.ModOp) bool {
+    if (!charge(self, r, cost)) return false;
+    if (r.sp < n) {
+        fail(self, r, .stack_underflow);
+        return false;
+    }
+    opcodes.arithmetic.modInPlace(op, r.sb + (r.sp - n));
+    r.sp -= n - 1;
+    return true;
+}
+
 /// Run a handler that goes through `self`/`ctx`. Returns false if it halted.
 inline fn viaSelf(self: *Interpreter, r: *Regs, comptime cost: u64, comptime handler: anytype, args: anytype) bool {
     if (!charge(self, r, cost)) return false;
@@ -763,6 +775,21 @@ fn runDispatch(
         0x03 => { // SUB
             r.pc += 1;
             if (!binop(self, &r, gas_costs.G_VERYLOW, ops.sub)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x06 => { // MOD
+            r.pc += 1;
+            if (!modop(self, &r, gas_costs.G_LOW, 2, .mod)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x08 => { // ADDMOD
+            r.pc += 1;
+            if (!modop(self, &r, gas_costs.G_MID, 3, .addmod)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
+        0x09 => { // MULMOD
+            r.pc += 1;
+            if (!modop(self, &r, gas_costs.G_MID, 3, .mulmod)) return;
             continue :sw opcodeAt(code, r.pc);
         },
         0x10 => { // LT
@@ -1041,7 +1068,7 @@ fn runDispatch(
         // etc.) get opUnknown on old forks from the table.
         // Naming every cold value explicitly (rather than using `else`) keeps the jump
         // table dense over the whole u8 domain — no upper-bound compare needed.
-        0x04...0x0f, 0x1e, 0x1f, 0x20...0x2f, 0x31, 0x32, 0x37, 0x39...0x3c, 0x3e, 0x3f...0x4f, 0x54, 0x55, 0x5c...0x5e, 0xa0...0xff => |op| {
+        0x04, 0x05, 0x07, 0x0a...0x0f, 0x1e, 0x1f, 0x20...0x2f, 0x31, 0x32, 0x37, 0x39...0x3c, 0x3e, 0x3f...0x4f, 0x54, 0x55, 0x5c...0x5e, 0xa0...0xff => |op| {
             r.pc += 1;
             if (!coldReg(self, table, ctx, op, &r)) return;
             // Only the cold path can suspend the frame, so this is the one arm
