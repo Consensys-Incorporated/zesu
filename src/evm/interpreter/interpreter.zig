@@ -537,7 +537,8 @@ pub const Interpreter = struct {
 // `const` and calling `coldReg` when the gate is closed, so the table still
 // supplies opUnknown. Sound because the spec is fixed for the frame; worth it
 // only for opcodes hot enough that a register branch beats a table load plus
-// an indirect call (SHL/SHR/SAR, RETURNDATASIZE, PUSH0).
+// an indirect call (SHL/SHR/SAR, RETURNDATASIZE, PUSH0). BLOBHASH tests the
+// same frame-fixed spec in its own arm instead, to keep a register free.
 
 /// Fetch the opcode at `pc` from the code slice runDispatch resolves once per frame
 /// (`ExtBytecode.opcode()` would switch on the Bytecode union tag on every fetch).
@@ -1019,6 +1020,19 @@ fn runDispatch(
             } else if (!coldReg(self, table, ctx, 0x5F, &r)) return;
             continue :sw opcodeAt(code, r.pc);
         },
+        0x49 => { // BLOBHASH (EIP-4844, Cancun): the tx's versioned hash at the index, else 0
+            r.pc += 1;
+            if (blobHost(self, ctx)) |h| {
+                if (!charge(self, &r, gas_costs.G_VERYLOW)) return;
+                if (r.sp < 1) {
+                    fail(self, &r, .stack_underflow);
+                    return;
+                }
+                const top = &r.sb[r.sp - 1];
+                top.* = if (top.* <= std.math.maxInt(usize)) h.blobHash(@intCast(top.*)) orelse 0 else 0;
+            } else if (!coldReg(self, table, ctx, 0x49, &r)) return;
+            continue :sw opcodeAt(code, r.pc);
+        },
         // ADDRESS, CALLER, CALLVALUE, CALLDATASIZE, CODESIZE, PC, MSIZE: Frontier,
         // G_BASE in every fork, one value pushed. One arm, not seven: each extra arm
         // is another predecessor of the dispatch tail, and past LLVM's
@@ -1041,7 +1055,7 @@ fn runDispatch(
         // etc.) get opUnknown on old forks from the table.
         // Naming every cold value explicitly (rather than using `else`) keeps the jump
         // table dense over the whole u8 domain — no upper-bound compare needed.
-        0x04...0x0f, 0x1e, 0x1f, 0x20...0x2f, 0x31, 0x32, 0x37, 0x39...0x3c, 0x3e, 0x3f...0x4f, 0x54, 0x55, 0x5c...0x5e, 0xa0...0xff => |op| {
+        0x04...0x0f, 0x1e, 0x1f, 0x20...0x2f, 0x31, 0x32, 0x37, 0x39...0x3c, 0x3e, 0x3f...0x48, 0x4a...0x4f, 0x54, 0x55, 0x5c...0x5e, 0xa0...0xff => |op| {
             r.pc += 1;
             if (!coldReg(self, table, ctx, op, &r)) return;
             // Only the cold path can suspend the frame, so this is the one arm
@@ -1050,6 +1064,12 @@ fn runDispatch(
                 continue :sw opcodeAt(code, r.pc);
         },
     }
+}
+
+/// BLOBHASH's host, or null before Cancun or in a hostless frame (the table's handler halts).
+inline fn blobHost(self: *const Interpreter, ctx: *const InstructionContext) ?*Host {
+    if (!primitives.isEnabledIn(self.runtime_flags.spec_id, .cancun)) return null;
+    return ctx.host;
 }
 
 /// The cold path with the register state published for the handler and read back
