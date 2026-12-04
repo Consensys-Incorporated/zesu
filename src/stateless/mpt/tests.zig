@@ -1290,3 +1290,28 @@ test "verifyProofIndexed: a branch with a malformed off-path embedded child is r
     try index.put(keccak256(ok_root), ok_root);
     try std.testing.expectEqualStrings("value", (try mpt.verifyProofIndexed(keccak256(ok_root), pathTestKey(1), &index)).?);
 }
+
+test "buildNodeIndex keys unaligned and oversized nodes by their keccak256" {
+    const alloc = std.testing.allocator;
+    var raw: [2048]u8 = undefined;
+    for (&raw, 0..) |*b, i| b.* = @truncate(i *% 31 +% 7);
+    // Odd offsets, a node at the 1 KiB scratch limit, and one past it.
+    const pool = [_][]const u8{ raw[1..20], raw[3..140], raw[5 .. 5 + 1024], raw[7 .. 7 + 1500] };
+    var index = try buildNodeIndex(alloc, &pool);
+    defer index.deinit();
+    for (pool) |node| {
+        const got = index.get(mpt.keccak256(node)) orelse return error.TestExpectedEqual;
+        try std.testing.expectEqual(node.ptr, got.ptr);
+        try std.testing.expectEqual(node.len, got.len);
+    }
+}
+
+test "keccak256Aligned matches keccak256" {
+    var raw: [300]u8 = undefined;
+    for (&raw, 0..) |*b, i| b.* = @truncate(i *% 13 +% 1);
+    var scratch: [300]u8 align(8) = undefined;
+    for ([_]usize{ 0, 1, 7, 33, 136, 137, 299 }) |len| {
+        const data = raw[300 - len ..];
+        try std.testing.expectEqualSlices(u8, &mpt.keccak256(data), &mpt.keccak256Aligned(&scratch, data));
+    }
+}

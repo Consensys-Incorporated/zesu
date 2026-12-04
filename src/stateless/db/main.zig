@@ -102,8 +102,12 @@ pub const WitnessDatabase = struct {
     ) !Self {
         var witness_codes = std.HashMap(primitives.Hash, []const u8, primitives.HashContext, 80).init(alloc);
         try witness_codes.ensureTotalCapacity(@intCast(codes.len));
+        var max_len: usize = 0;
+        for (codes) |code_bytes| max_len = @max(max_len, code_bytes.len);
+        const scratch = try alloc.alignedAlloc(u8, .@"8", max_len);
+        defer alloc.free(scratch);
         for (codes) |code_bytes| {
-            const h = mpt.keccak256(code_bytes);
+            const h = mpt.keccak256Aligned(scratch, code_bytes);
             try witness_codes.put(h, code_bytes);
         }
         return .{

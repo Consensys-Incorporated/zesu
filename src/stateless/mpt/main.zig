@@ -48,18 +48,32 @@ pub fn keccak256(data: []const u8) [32]u8 {
     return hash;
 }
 
+/// keccak256 of `data` (which may start at any byte, e.g. inside the input), hashed from
+/// an 8-aligned copy in `scratch`: the absorb then reads whole words rather than
+/// word-crossing ones, which cost far more than the copy.
+pub fn keccak256Aligned(scratch: []align(8) u8, data: []const u8) [32]u8 {
+    const copy = scratch[0..data.len];
+    @memcpy(copy, data);
+    return keccak256(copy);
+}
+
 // ─── NodeIndex ─────────────────────────────────────────────────────────────────
 
 /// Hash → node-bytes map built once from the witness node pool (buildNodeIndex), used by
 /// the *Indexed functions and batchUpdateIndexed.
 pub const NodeIndex = std.HashMap([32]u8, []const u8, primitives.HashContext, 80);
 
+/// The SSZ witness bounds each node at 1 KiB (MAX_BYTES_PER_WITNESS_NODE); a larger one is
+/// hashed in place.
+const MAX_WITNESS_NODE_BYTES = 1 << 10;
+
 /// Values slice into `pool`, which must outlive the index. Caller owns the map.
 pub fn buildNodeIndex(allocator: std.mem.Allocator, pool: []const []const u8) !NodeIndex {
     var index = NodeIndex.init(allocator);
     try index.ensureTotalCapacity(@intCast(pool.len));
+    var scratch: [MAX_WITNESS_NODE_BYTES]u8 align(8) = undefined;
     for (pool) |node_bytes| {
-        const h = keccak256(node_bytes);
+        const h = if (node_bytes.len <= scratch.len) keccak256Aligned(&scratch, node_bytes) else keccak256(node_bytes);
         index.putAssumeCapacity(h, node_bytes);
     }
     return index;
