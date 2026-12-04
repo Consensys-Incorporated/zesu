@@ -129,6 +129,7 @@ pub const JournalVTable = struct {
     accountInfo: *const fn (*anyopaque, primitives.Address) anyerror!context_mod.AccountInfoLoad,
     selfBalance: *const fn (*anyopaque, primitives.Address) anyerror!primitives.U256,
     loadAccountWithCode: *const fn (*anyopaque, primitives.Address) anyerror!context_mod.StateLoad(*const state_mod.Account),
+    callTargetProbe: *const fn (*anyopaque, primitives.Address) context_mod.CallTargetProbe,
     sload: *const fn (*anyopaque, primitives.Address, primitives.StorageKey) anyerror!context_mod.StateLoad(primitives.StorageValue),
     sstore: *const fn (*anyopaque, primitives.Address, primitives.StorageKey, primitives.StorageValue) anyerror!context_mod.StateLoad(context_mod.SStoreResult),
     tload: *const fn (*anyopaque, primitives.Address, primitives.StorageKey) primitives.StorageValue,
@@ -155,6 +156,7 @@ pub const JournalVTable = struct {
                 .accountInfo = accountInfoFn,
                 .selfBalance = selfBalanceFn,
                 .loadAccountWithCode = loadAccountWithCodeFn,
+                .callTargetProbe = callTargetProbeFn,
                 .sload = sloadFn,
                 .sstore = sstoreFn,
                 .tload = tloadFn,
@@ -193,6 +195,9 @@ pub const JournalVTable = struct {
             }
             fn loadAccountWithCodeFn(ptr: *anyopaque, addr: primitives.Address) anyerror!context_mod.StateLoad(*const state_mod.Account) {
                 return j(ptr).loadAccountWithCode(addr);
+            }
+            fn callTargetProbeFn(ptr: *anyopaque, addr: primitives.Address) context_mod.CallTargetProbe {
+                return j(ptr).callTargetProbe(addr);
             }
             fn sloadFn(ptr: *anyopaque, addr: primitives.Address, key: primitives.StorageKey) anyerror!context_mod.StateLoad(primitives.StorageValue) {
                 return j(ptr).sload(addr, key);
@@ -426,16 +431,18 @@ pub const Host = struct {
         };
     }
 
-    /// Load account info and code in one journal lookup.
-    /// Merges accountInfo + codeInfo into a single loadAccountWithCode call,
-    /// avoiding the redundant basic-info fetch that codeInfo would otherwise repeat.
-    pub fn accountInfoWithCode(self: *Host, addr: primitives.Address) ?struct {
+    pub const AccountInfoWithCode = struct {
         balance: primitives.U256,
         is_cold: bool,
         is_empty: bool,
         bytecode: bytecode_mod.Bytecode,
         code_hash: primitives.Hash,
-    } {
+    };
+
+    /// Load account info and code in one journal lookup.
+    /// Merges accountInfo + codeInfo into a single loadAccountWithCode call,
+    /// avoiding the redundant basic-info fetch that codeInfo would otherwise repeat.
+    pub fn accountInfoWithCode(self: *Host, addr: primitives.Address) ?AccountInfoWithCode {
         const load = self.js_vtable.loadAccountWithCode(self.js, addr) catch {
             self.ctx_error.* = context_mod.ContextError.database_error;
             return null;
@@ -446,6 +453,22 @@ pub const Host = struct {
             .is_cold = load.is_cold,
             .is_empty = acc.stateClearAwareIsEmpty(self.cfg.spec),
             .bytecode = if (acc.info.code) |c| c else bytecode_mod.Bytecode.new(),
+            .code_hash = acc.info.code_hash,
+        };
+    }
+
+    /// A CALL-family opcode's pre-charge probe of its target; see `JournalInner.callTargetProbe`.
+    pub fn callTargetProbe(self: *Host, addr: primitives.Address) context_mod.CallTargetProbe {
+        return self.js_vtable.callTargetProbe(self.js, addr);
+    }
+
+    /// What `accountInfoWithCode` returns for an account `callTargetProbe` found.
+    pub fn warmAccountInfoWithCode(self: *Host, acc: *const state_mod.Account) AccountInfoWithCode {
+        return .{
+            .balance = acc.info.balance,
+            .is_cold = false,
+            .is_empty = acc.stateClearAwareIsEmpty(self.cfg.spec),
+            .bytecode = acc.info.code.?,
             .code_hash = acc.info.code_hash,
         };
     }
@@ -739,9 +762,12 @@ fn setupCallCore(js: anytype, host: *Host, inputs: CallInputs, frame_depth: usiz
             // Without this, the post-execution BAL comparison fails because the
             // declared BAL contains the precompile address but the computed one
             // doesn't (precompile dispatch normally skips loadAccount).
-            _ = js.loadAccount(inputs.callee) catch {
-                return .{ .failed = CallResult.preExecFailure(inputs.gas_limit) };
-            };
+            // A CALL-family opcode has just loaded the callee (it hands over its code).
+            if (inputs.preloaded_code == null) {
+                _ = js.loadAccount(inputs.callee) catch {
+                    return .{ .failed = CallResult.preExecFailure(inputs.gas_limit) };
+                };
+            }
             const cp = js.getCheckpoint();
             if (inputs.value > 0 and inputs.scheme != .delegatecall) {
                 const xfer_err = js.transfer(inputs.caller, inputs.target, inputs.value) catch {
