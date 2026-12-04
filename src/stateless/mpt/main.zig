@@ -48,6 +48,14 @@ pub fn keccak256(data: []const u8) [32]u8 {
     return hash;
 }
 
+/// Hash of an encoded trie node. Nodes do not repeat, so this skips the key-hash memo;
+/// inline so each site hands its buffer straight to the accelerator.
+pub inline fn hashNode(node_rlp: []const u8) [32]u8 {
+    var hash: [32]u8 = undefined;
+    accel.keccak256Uncached(node_rlp, &hash);
+    return hash;
+}
+
 // ─── NodeIndex ─────────────────────────────────────────────────────────────────
 
 /// Hash → node-bytes map built once from the witness node pool (buildNodeIndex), used by
@@ -58,9 +66,21 @@ pub const NodeIndex = std.HashMap([32]u8, []const u8, primitives.HashContext, 80
 pub fn buildNodeIndex(allocator: std.mem.Allocator, pool: []const []const u8) !NodeIndex {
     var index = NodeIndex.init(allocator);
     try index.ensureTotalCapacity(@intCast(pool.len));
+    // Keyed by pointer so the hash is copied once, into its slot.
+    const ByRef = struct {
+        pub fn hash(_: @This(), key: *const [32]u8) u64 {
+            return std.mem.readInt(u64, key[0..8], .little);
+        }
+        pub fn eql(_: @This(), a: *const [32]u8, b: [32]u8) bool {
+            return std.mem.eql(u8, a, &b);
+        }
+    };
+    var h: [32]u8 = undefined;
     for (pool) |node_bytes| {
-        const h = keccak256(node_bytes);
-        index.putAssumeCapacity(h, node_bytes);
+        accel.keccak256Uncached(node_bytes, &h);
+        const gop = index.getOrPutAssumeCapacityAdapted(&h, ByRef{});
+        gop.key_ptr.* = h;
+        gop.value_ptr.* = node_bytes;
     }
     return index;
 }
@@ -86,7 +106,7 @@ const NodeView = struct {
 /// Returns the raw node bytes, or null if no match is found.
 fn findNode(pool: []const []const u8, hash: primitives.Hash) ?[]const u8 {
     for (pool) |node_bytes| {
-        if (std.mem.eql(u8, &keccak256(node_bytes), &hash)) return node_bytes;
+        if (std.mem.eql(u8, &hashNode(node_bytes), &hash)) return node_bytes;
     }
     return null;
 }
@@ -555,7 +575,7 @@ pub fn updateAccountChained(
         if (account_rlp) |val| {
             const leaf_rlp = try updMakeLeaf(alloc, &key_nibs, val);
             try extra.append(alloc, leaf_rlp);
-            root.* = keccak256(leaf_rlp);
+            root.* = hashNode(leaf_rlp);
         }
         return;
     }
@@ -568,7 +588,7 @@ pub fn updateAccountChained(
     root.* = if (new_root_rlp.len == 1 and new_root_rlp[0] == 0x80)
         EMPTY_TRIE_HASH
     else
-        keccak256(new_root_rlp);
+        hashNode(new_root_rlp);
 }
 
 // ─── Private helpers ───────────────────────────────────────────────────────────
@@ -630,7 +650,7 @@ pub fn updateStorage(
     if (std.mem.eql(u8, &old_root, &EMPTY_TRIE_HASH)) {
         if (new_val_enc) |val| {
             const leaf_rlp = try updMakeLeaf(alloc, &key_nibs, val);
-            return keccak256(leaf_rlp);
+            return hashNode(leaf_rlp);
         }
         return EMPTY_TRIE_HASH;
     }
@@ -638,7 +658,7 @@ pub fn updateStorage(
     const root_bytes = findNode(pool, old_root) orelse return error.InvalidProof;
     const new_root_rlp = try updNode(alloc, root_bytes, &key_nibs, new_val_enc, pool);
     if (new_root_rlp.len == 1 and new_root_rlp[0] == 0x80) return EMPTY_TRIE_HASH;
-    return keccak256(new_root_rlp);
+    return hashNode(new_root_rlp);
 }
 
 /// Apply a storage slot write, accumulating new trie nodes in `extra` so that
@@ -666,7 +686,7 @@ pub fn updateStorageChained(
         if (new_val_enc) |val| {
             const leaf_rlp = try updMakeLeaf(alloc, &key_nibs, val);
             try extra.append(alloc, leaf_rlp);
-            root.* = keccak256(leaf_rlp);
+            root.* = hashNode(leaf_rlp);
         }
         return;
     }
@@ -679,7 +699,7 @@ pub fn updateStorageChained(
     root.* = if (new_root_rlp.len == 1 and new_root_rlp[0] == 0x80)
         EMPTY_TRIE_HASH
     else
-        keccak256(new_root_rlp);
+        hashNode(new_root_rlp);
 }
 
 // ─── Batch trie update ─────────────────────────────────────────────────────────
@@ -715,7 +735,7 @@ pub fn batchUpdateIndexed(
 
 fn commitRoot(new_root_rlp: []const u8) [32]u8 {
     if (new_root_rlp.len == 1 and new_root_rlp[0] == 0x80) return EMPTY_TRIE_HASH;
-    return keccak256(new_root_rlp);
+    return hashNode(new_root_rlp);
 }
 
 inline fn nibbleAt(key: *const [32]u8, depth: u8) u8 {
@@ -1763,7 +1783,7 @@ fn collapseNodeEx(
 /// If >= 32 bytes: return RLP-encoded keccak256 hash.
 fn updHashOrEmbed(alloc: std.mem.Allocator, node_rlp: []const u8) ![]const u8 {
     if (node_rlp.len < 32) return node_rlp;
-    const h = keccak256(node_rlp);
+    const h = hashNode(node_rlp);
     return updRlpBytes(alloc, &h);
 }
 
@@ -1772,14 +1792,14 @@ fn updHashOrEmbed(alloc: std.mem.Allocator, node_rlp: []const u8) ![]const u8 {
 fn updHashOrEmbedEx(alloc: std.mem.Allocator, node_rlp: []const u8, extra: *std.ArrayListUnmanaged([]const u8)) ![]const u8 {
     if (node_rlp.len < 32) return node_rlp;
     try extra.append(alloc, node_rlp);
-    const h = keccak256(node_rlp);
+    const h = hashNode(node_rlp);
     return updRlpBytes(alloc, &h);
 }
 
 /// Like updHashOrEmbedEx but records the new node in `nodes.created`.
 fn updHashOrEmbedRecorded(alloc: std.mem.Allocator, node_rlp: []const u8, nodes: *NodeView) ![]const u8 {
     if (node_rlp.len < 32) return node_rlp;
-    const h = keccak256(node_rlp);
+    const h = hashNode(node_rlp);
     try nodes.created.put(h, node_rlp);
     return updRlpBytes(alloc, &h);
 }

@@ -100,6 +100,15 @@ pub inline fn keccak256(data: []const u8, output: *Hash32) void {
     impl.keccak256(data, output);
 }
 
+/// keccak256 that bypasses the key-hash memo, for inputs that do not repeat (trie nodes).
+pub inline fn keccak256Uncached(data: []const u8, output: *Hash32) void {
+    if (data.len == 0) {
+        output.* = primitives.KECCAK_EMPTY;
+        return;
+    }
+    impl.keccak256(data, output);
+}
+
 pub inline fn secp256k1_verify(
     msg: *const Hash32,
     sig: *const Bytes64,

@@ -47,11 +47,8 @@ pub fn trieRoot(alloc: std.mem.Allocator, items: []KV) ![32]u8 {
     }.lt);
 
     const encoded = try buildNode(alloc, nkvs, 0);
-    if (encoded.len < 32) {
-        // Root is always hashed, even if small
-        return keccak256(encoded);
-    }
-    return keccak256(encoded);
+    // The root is always hashed, even if shorter than 32 bytes.
+    return mpt.hashNode(encoded);
 }
 
 // ─── Internal node builder ────────────────────────────────────────────────────
@@ -150,7 +147,7 @@ fn encodeBranch(
 /// If node is >= 32 bytes: return RLP-encoded keccak256 hash (33 bytes).
 fn hashOrEmbed(alloc: std.mem.Allocator, node: []const u8) ![]const u8 {
     if (node.len < 32) return node;
-    const h = keccak256(node);
+    const h = mpt.hashNode(node);
     return encodeRlpBytes(alloc, &h);
 }
 
