@@ -212,14 +212,11 @@ pub fn u64ToAddress(value: u64) primitives.Address {
 
 /// Precompiles collection
 pub const Precompiles = struct {
-    /// Inner HashMap of precompiles
-    inner: std.HashMap(primitives.Address, Precompile, primitives.AddressContext, 80),
     /// Addresses of precompiles
     addresses: std.HashMap(primitives.Address, void, primitives.AddressContext, 80),
-    /// Optimized access for short addresses
-    optimized_access: [256]?Precompile,
-    /// Whether all precompiles are short addresses
-    all_short_addresses: bool,
+    /// Precompile at each short address (see `primitives.shortAddress`). Every precompile
+    /// address is short, so membership needs no hashing.
+    by_short: [primitives.SHORT_ADDRESS_CAP]?Precompile,
     /// Bit n set ⇔ a precompile is registered at short address n. Copied into the
     /// journal's warm-address set so precompile warmth is a bit test.
     precompile_bitset: [5]u64,
@@ -227,37 +224,24 @@ pub const Precompiles = struct {
     /// Create new precompiles collection
     pub fn new() Precompiles {
         return Precompiles{
-            .inner = std.HashMap(primitives.Address, Precompile, primitives.AddressContext, 80).init(alloc_mod.get()),
             .addresses = std.HashMap(primitives.Address, void, primitives.AddressContext, 80).init(alloc_mod.get()),
-            .optimized_access = @splat(null),
-            .all_short_addresses = true,
+            .by_short = @splat(null),
             .precompile_bitset = @splat(0),
         };
     }
 
-    /// Add a precompile to the collection
+    /// Add a precompile to the collection. Its address must be short.
     pub fn add(self: *Precompiles, precompile: Precompile) !void {
-        try self.inner.put(precompile.address, precompile);
+        const n = primitives.shortAddress(precompile.address) orelse return error.PrecompileAddressNotShort;
         try self.addresses.put(precompile.address, {});
-
-        // Update optimized access for short addresses
-        if (precompile.address[0] == 0 and precompile.address[1] == 0 and precompile.address[2] == 0 and precompile.address[3] == 0) {
-            const index = std.mem.readInt(u32, precompile.address[16..20], .big);
-            if (index < 256) {
-                self.optimized_access[index] = precompile;
-            }
-        }
-
-        if (primitives.shortAddress(precompile.address)) |n| {
-            const word = n / 64;
-            const bit = @as(u64, 1) << @intCast(n % 64);
-            if (word < 5) self.precompile_bitset[word] |= bit;
-        }
+        self.by_short[n] = precompile;
+        self.precompile_bitset[n / 64] |= @as(u64, 1) << @intCast(n % 64);
     }
 
     /// Get precompile by address
     pub fn get(self: *const Precompiles, address: primitives.Address) ?Precompile {
-        return self.inner.get(address);
+        const n = primitives.shortAddress(address) orelse return null;
+        return self.by_short[n];
     }
 
     /// Check if address is a precompile

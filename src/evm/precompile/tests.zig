@@ -2039,3 +2039,24 @@ test "ModExp matches square-and-multiply on random operands of every size and pa
     try testing.expect(accel.modexp(&[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 14 }, &[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 5 }, &m7, &out));
     try testing.expectEqualSlices(u8, &(@as([32]u8, @splat(0))), &out);
 }
+
+test "Precompiles.get - only registered short addresses" {
+    const primitives = @import("primitives");
+    var set = main.Precompiles.forSpec(.Osaka);
+    defer set.addresses.deinit();
+
+    try testing.expectEqual(main.PrecompileId.Identity, set.get(main.u64ToAddress(4)).?.id);
+    try testing.expectEqual(main.PrecompileId.P256Verify, set.get(main.u64ToAddress(0x100)).?.id);
+    try testing.expect(set.get(main.u64ToAddress(0)) == null);
+    try testing.expect(set.get(main.u64ToAddress(0x12)) == null);
+    try testing.expect(set.get(main.u64ToAddress(0x10004)) == null);
+    var high = main.u64ToAddress(4);
+    high[0] = 1;
+    try testing.expect(set.get(high) == null);
+    for (0..primitives.SHORT_ADDRESS_CAP) |n| {
+        const addr = main.u64ToAddress(n);
+        try testing.expectEqual(set.contains(addr), set.get(addr) != null);
+    }
+
+    try testing.expectError(error.PrecompileAddressNotShort, set.add(main.Precompile.new(.Identity, high, identity.identityRun)));
+}
