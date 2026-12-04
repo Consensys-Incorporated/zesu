@@ -104,9 +104,10 @@ fn finalizeOutput(
     result: transition_mod.TransitionResult,
     node_index: *const mpt.NodeIndex,
     spec: primitives.SpecId,
+    evm_state: anytype,
     witness_db: anytype,
 ) !output.ProofOutput {
-    const post_state_root = try output_mod.computeStateRootDelta(alloc, pre_state_root, result.alloc, result.deleted_accounts, node_index, witness_db);
+    const post_state_root = try output_mod.computeStateRootFromJournal(alloc, pre_state_root, evm_state, spec, node_index, witness_db);
     const receipts_root = try output_mod.computeReceiptsRoot(alloc, result.receipts);
     const receipts_data = try alloc.alloc(output.ReceiptData, result.receipts.len);
     for (result.receipts, 0..) |r, i| {
@@ -213,11 +214,9 @@ pub fn executeBlockStateless(
     ctx.cfg.chain_id = chain_id;
     ctx.cfg.disable_base_fee = (env.base_fee == null);
 
-    const empty_pre_alloc = std.AutoHashMapUnmanaged(types.Address, types.AllocAccount).empty;
-    const result = try transition_mod.transitionWithContext(
+    const result = try transition_mod.transitionKeepingJournal(
         alloc,
         &ctx,
-        empty_pre_alloc,
         env,
         txs,
         spec,
@@ -231,7 +230,7 @@ pub fn executeBlockStateless(
     if (ctx.ctx_error != .ok) return error.InvalidWitness;
     // Compute the commitments first so validatePostExecution checks them against the
     // payload alongside its gas/blob/BAL checks, giving callers one verdict.
-    const proof = try finalizeOutput(alloc, pre_state_root, result, node_index, spec, ctx.getDb());
+    const proof = try finalizeOutput(alloc, pre_state_root, result, node_index, spec, &ctx.journaled_state.inner.evm_state, ctx.getDb());
     try block_validation.validatePostExecution(env, spec, result.cumulative_gas, result.blob_gas_used, if (result.bal_hash) |h| .{ .computed = h, .expected = block_access_list_hash } else null, .{
         .computed_state_root = proof.post_state_root,
         .expected_state_root = ep.state_root,
