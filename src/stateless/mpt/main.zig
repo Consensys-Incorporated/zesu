@@ -1985,6 +1985,7 @@ test {
     _ = @import("./tests.zig");
     _ = @import("./rlp_tests.zig");
     _ = @import("./node_tests.zig");
+    _ = @import("./builder_tests.zig");
 }
 
 const Mpt = @This();
