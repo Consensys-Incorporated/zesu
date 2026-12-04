@@ -64,6 +64,23 @@ const DUMMY_BLOCK_HASH: input.Hash = blk: {
 
 const SYSTEM_ADDRESS = primitives.SYSTEM_ADDRESS;
 
+/// Unstable sort that swaps whole items. `std.mem.sort`/`sortUnstable` swap through
+/// `std.mem.swap`, which copies one byte at a time.
+fn sortItems(comptime T: type, items: []T, comptime lessThanFn: fn (*const T, *const T) bool) void {
+    const Ctx = struct {
+        items: []T,
+        pub fn lessThan(c: @This(), a: usize, b: usize) bool {
+            return lessThanFn(&c.items[a], &c.items[b]);
+        }
+        pub fn swap(c: @This(), a: usize, b: usize) void {
+            const t = c.items[a];
+            c.items[a] = c.items[b];
+            c.items[b] = t;
+        }
+    };
+    std.sort.pdqContext(0, items.len, Ctx{ .items = items });
+}
+
 const KnownAcct = struct {
     balance: u256 = 0,
     nonce: u64 = 0,
@@ -399,7 +416,7 @@ const BaTracker = struct {
             hi: u64,
             mid: u64,
             lo: u32,
-            fn lessThan(_: void, x: @This(), y: @This()) bool {
+            fn lessThan(x: *const @This(), y: *const @This()) bool {
                 if (x.hi != y.hi) return x.hi < y.hi;
                 if (x.mid != y.mid) return x.mid < y.mid;
                 return x.lo < y.lo;
@@ -441,7 +458,7 @@ const BaTracker = struct {
             // Include selfdestruct_reads addresses (ephemeral accounts with storage reads).
             var it4 = self.selfdestruct_reads.keyIterator();
             while (it4.next()) |k| list.appendAssumeCapacity(AddrKey.of(k.*));
-            std.mem.sortUnstable(AddrKey, list.items, {}, AddrKey.lessThan);
+            sortItems(AddrKey, list.items, AddrKey.lessThan);
             var w: usize = 0;
             for (list.items) |k| {
                 if (w == 0 or !std.meta.eql(list.items[w - 1], k)) {
@@ -478,8 +495,8 @@ const BaTracker = struct {
                         .changes = se.value_ptr.*.items,
                     });
                 }
-                std.mem.sort(bal_mod.EncodeSlotChange, sc_list.items, {}, struct {
-                    pub fn lessThan(_: void, x: bal_mod.EncodeSlotChange, y: bal_mod.EncodeSlotChange) bool {
+                sortItems(bal_mod.EncodeSlotChange, sc_list.items, struct {
+                    fn lessThan(x: *const bal_mod.EncodeSlotChange, y: *const bal_mod.EncodeSlotChange) bool {
                         return x.slot < y.slot;
                     }
                 }.lessThan);
@@ -490,9 +507,9 @@ const BaTracker = struct {
             if (storage_reads.get(addr)) |sr_slots| {
                 // Already excludes changed slots (filtered during collection).
                 try sr_list.appendSlice(a, sr_slots.items);
-                std.mem.sort(u256, sr_list.items, {}, struct {
-                    pub fn lessThan(_: void, x: u256, y: u256) bool {
-                        return x < y;
+                sortItems(u256, sr_list.items, struct {
+                    fn lessThan(x: *const u256, y: *const u256) bool {
+                        return x.* < y.*;
                     }
                 }.lessThan);
                 // Drop adjacent duplicates -- the only possible source is a slot reported by
