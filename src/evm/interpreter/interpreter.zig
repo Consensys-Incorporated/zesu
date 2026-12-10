@@ -1044,16 +1044,14 @@ fn runDispatch(
             r.pc += 1;
             if (has_stack_imm) {
                 if (!charge(self, &r, gas_costs.G_VERYLOW)) return;
-                const imm: usize = code[r.pc];
+                const imm = code[r.pc];
                 r.pc += 1;
                 switch (op) {
                     0xE6, 0xE7 => {
-                        // decode_single: 91..=127 is invalid, the rest maps to 17..=235.
-                        if (imm > 90 and imm < 128) {
+                        const n = opcodes.stack.decodeSingle(imm) orelse {
                             fail(self, &r, .invalid_opcode);
                             return;
-                        }
-                        const n = (imm + 145) % 256;
+                        };
                         if (op == 0xE6) {
                             if (r.sp < n) {
                                 fail(self, &r, .stack_underflow);
@@ -1076,23 +1074,17 @@ fn runDispatch(
                         }
                     },
                     0xE8 => {
-                        // decode_pair: 82..=127 is invalid; swaps depths n < m below the top.
-                        if (imm >= 82 and imm <= 127) {
+                        const d = opcodes.stack.decodePair(imm) orelse {
                             fail(self, &r, .invalid_opcode);
                             return;
-                        }
-                        const k = imm ^ 143;
-                        const q = k >> 4;
-                        const lo = k & 0xF;
-                        const n = if (q < lo) q + 1 else lo + 1;
-                        const m = if (q < lo) lo + 1 else 29 - q;
-                        if (r.sp < m + 1) {
+                        };
+                        if (r.sp < d.m + 1) {
                             fail(self, &r, .stack_underflow);
                             return;
                         }
-                        const t = r.sb[r.sp - 1 - n];
-                        r.sb[r.sp - 1 - n] = r.sb[r.sp - 1 - m];
-                        r.sb[r.sp - 1 - m] = t;
+                        const t = r.sb[r.sp - 1 - d.n];
+                        r.sb[r.sp - 1 - d.n] = r.sb[r.sp - 1 - d.m];
+                        r.sb[r.sp - 1 - d.m] = t;
                     },
                     else => unreachable,
                 }

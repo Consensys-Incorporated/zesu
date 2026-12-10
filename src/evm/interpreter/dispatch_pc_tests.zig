@@ -134,7 +134,9 @@ test "inlined env arm: every fork's table still charges G_BASE and runs the shar
     }
 }
 
-fn newEnvInterp(code: []const u8, spec: primitives.SpecId, gas_limit: u64, data: []u8) Interpreter {
+/// An interpreter over `code` with calldata `data` whose stack already holds `depth`
+/// distinct words.
+pub fn newEnvInterp(code: []const u8, spec: primitives.SpecId, gas_limit: u64, data: []u8, depth: usize) Interpreter {
     const input = InputsImpl.new(
         [_]u8{0xAA} ** 20,
         [_]u8{0xBB} ** 20,
@@ -145,7 +147,7 @@ fn newEnvInterp(code: []const u8, spec: primitives.SpecId, gas_limit: u64, data:
         false,
         0,
     );
-    return Interpreter.new(
+    var interp = Interpreter.new(
         Memory.new(),
         ExtBytecode.newOwned(bytecode_mod.Bytecode.newLegacy(code)),
         input,
@@ -153,17 +155,24 @@ fn newEnvInterp(code: []const u8, spec: primitives.SpecId, gas_limit: u64, data:
         spec,
         gas_limit,
     );
+    for (0..depth) |i| interp.stack.pushUnsafe(stackWord(i));
+    return interp;
+}
+
+/// The word `newEnvInterp` pushes `i`th (0 is the bottom).
+pub fn stackWord(i: usize) U {
+    return (@as(U, 0xABCD) << 128) | i;
 }
 
 /// Run `code` through the dispatch loop and again one `step` at a time (which always goes
-/// through the table), and require identical outcomes.
-fn expectDispatchMatchesTable(code: []const u8, spec: primitives.SpecId, gas_limit: u64) !void {
+/// through the table), and require identical outcomes. The stack starts `depth` deep.
+pub fn expectDispatchMatchesTable(code: []const u8, spec: primitives.SpecId, gas_limit: u64, depth: usize) !void {
     const table = protocol_schedule.makeInstructionTable(spec);
     var data = [_]u8{ 1, 2, 3, 4, 5 };
 
-    var fast = newEnvInterp(code, spec, gas_limit, &data);
+    var fast = newEnvInterp(code, spec, gas_limit, &data, depth);
     defer fast.deinit();
-    var slow = newEnvInterp(code, spec, gas_limit, &data);
+    var slow = newEnvInterp(code, spec, gas_limit, &data, depth);
     defer slow.deinit();
 
     const fast_result = fast.run(&table);
@@ -183,7 +192,7 @@ test "inlined env arm: dispatch matches the table path on every fork" {
     const code = [_]u8{ 0x60, 0x01, 0x60, 0x00, 0x53 } ++ [_]u8{ 0x30, 0x33, 0x34, 0x36, 0x38, 0x58, 0x59 };
     for (std.enums.values(primitives.SpecId)) |spec| {
         errdefer std.debug.print("fork {s}\n", .{primitives.specIdToString(spec)});
-        try expectDispatchMatchesTable(&code, spec, 1_000_000);
+        try expectDispatchMatchesTable(&code, spec, 1_000_000, 0);
     }
 }
 
@@ -192,9 +201,9 @@ test "inlined env arm: out of gas and stack overflow match the table path" {
     for (env_ops) |e| {
         errdefer std.debug.print("opcode 0x{x:0>2}\n", .{e.op});
         // One unit short of G_BASE.
-        try expectDispatchMatchesTable(&.{e.op}, .amsterdam, gas_costs.G_BASE - 1);
+        try expectDispatchMatchesTable(&.{e.op}, .amsterdam, gas_costs.G_BASE - 1, 0);
         // The 1025th push overflows the 1024-word stack.
         @memset(&flood, e.op);
-        try expectDispatchMatchesTable(&flood, .amsterdam, 1_000_000);
+        try expectDispatchMatchesTable(&flood, .amsterdam, 1_000_000, 0);
     }
 }
