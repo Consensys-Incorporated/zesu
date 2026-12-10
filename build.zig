@@ -746,6 +746,7 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_block_rlp_size_test.step);
 
         for ([_]struct { m: *std.Build.Module, name: []const u8 }{
+            .{ .m = mods.primitives, .name = "primitives" },
             .{ .m = mods.precompile, .name = "precompile" },
             .{ .m = mods.interpreter, .name = "interpreter" },
             .{ .m = mods.handler, .name = "handler" },

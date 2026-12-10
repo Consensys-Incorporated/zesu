@@ -32,6 +32,15 @@ pub inline fn mix64(x: u64) u64 {
     return h ^ (h >> 32);
 }
 
+/// Hash of an address read as little-endian words: bytes 0-7, 8-15 and 16-19 (zero-extended).
+/// Folds all 20 bytes, then avalanches. The rotations are odd and unequal so chunks holding
+/// the same bytes don't cancel (without them lo == mid folds to just `hi`). They don't make
+/// the fold injective — it's linear over GF(2) — which is fine: addresses come from keccak,
+/// so a caller can't supply a chosen preimage.
+inline fn hashAddrWords(lo: u64, mid: u64, hi: u64) u64 {
+    return mix64(lo ^ std.math.rotl(u64, mid, 27) ^ std.math.rotl(u64, hi, 13));
+}
+
 /// Hash context for HashMap keyed on Address ([20]u8).
 ///
 /// Addresses are NOT uniformly distributed: CREATE2-ground addresses, synthetic test
@@ -44,12 +53,7 @@ pub const AddressContext = struct {
         const lo = std.mem.readInt(u64, key[0..8], .little);
         const mid = std.mem.readInt(u64, key[8..16], .little);
         const hi: u64 = std.mem.readInt(u32, key[16..20], .little);
-        // Fold all 20 bytes, then avalanche. The rotations are odd and unequal so
-        // chunks holding the same bytes don't cancel (without them lo == mid folds
-        // to just `hi`). They don't make the fold injective — it's linear over
-        // GF(2) — which is fine: addresses come from keccak, so a caller can't
-        // supply a chosen preimage.
-        return mix64(lo ^ std.math.rotl(u64, mid, 27) ^ std.math.rotl(u64, hi, 13));
+        return hashAddrWords(lo, mid, hi);
     }
     pub fn eql(_: @This(), a: Address, b: Address) bool {
         return std.mem.eql(u8, &a, &b);
@@ -57,43 +61,47 @@ pub const AddressContext = struct {
 };
 
 /// An address as a hash-map key: 8-byte aligned and zero-padded to 24 bytes, so hashing
-/// and comparing it are three aligned 8-byte loads.
-pub const AddrKey = extern struct {
+/// and comparing it are three aligned 8-byte loads. Build keys with `of`: `eql` compares
+/// the padding too, so a key whose `pad` is not zero never matches.
+pub const AlignedAddr = extern struct {
     bytes: Address align(8),
     pad: [4]u8 = .{ 0, 0, 0, 0 },
 
-    pub inline fn of(a: Address) AddrKey {
+    pub inline fn of(a: Address) AlignedAddr {
         return .{ .bytes = a };
     }
 
-    inline fn words(k: *const AddrKey) *const [3]u64 {
+    inline fn words(k: *const AlignedAddr) *const [3]u64 {
         return @ptrCast(k);
     }
 };
 
-/// `AddressContext`'s hash (the padding is zero), over aligned words.
-pub const AddrKeyContext = struct {
-    pub fn hash(_: @This(), k: AddrKey) u64 {
+/// Same hash as `AddressContext`, read from aligned words (the zero padding leaves the
+/// last word equal to the zero-extended `hi`).
+pub const AlignedAddrContext = struct {
+    pub fn hash(_: @This(), k: AlignedAddr) u64 {
         const w = k.words();
-        return mix64(std.mem.littleToNative(u64, w[0]) ^
-            std.math.rotl(u64, std.mem.littleToNative(u64, w[1]), 27) ^
-            std.math.rotl(u64, std.mem.littleToNative(u64, w[2]), 13));
+        return hashAddrWords(
+            std.mem.littleToNative(u64, w[0]),
+            std.mem.littleToNative(u64, w[1]),
+            std.mem.littleToNative(u64, w[2]),
+        );
     }
-    pub fn eql(_: @This(), a: AddrKey, b: AddrKey) bool {
+    pub fn eql(_: @This(), a: AlignedAddr, b: AlignedAddr) bool {
         const x = a.words();
         const y = b.words();
         return x[0] == y[0] and x[1] == y[1] and x[2] == y[2];
     }
 };
 
-/// An address-keyed `std.HashMap` storing `AddrKey`s, with the subset of its API zesu uses.
-/// Keys are handed out as the address, the key's first 20 bytes.
-pub fn AddrMap(comptime V: type) type {
+/// An address-keyed `std.HashMap` storing `AlignedAddr`s, with the subset of its API zesu
+/// uses. Keys are handed out as the address, the key's first 20 bytes.
+pub fn AlignedAddrMap(comptime V: type) type {
     return struct {
         inner: Inner,
 
         const Self = @This();
-        const Inner = std.HashMap(AddrKey, V, AddrKeyContext, 80);
+        const Inner = std.HashMap(AlignedAddr, V, AlignedAddrContext, 80);
         pub const Size = Inner.Size;
         pub const Entry = struct { key_ptr: *Address, value_ptr: *V };
         pub const KV = struct { key: Address, value: V };
@@ -112,27 +120,27 @@ pub fn AddrMap(comptime V: type) type {
             return self.inner.ensureTotalCapacity(n);
         }
         pub fn getPtr(self: Self, a: Address) ?*V {
-            return self.inner.getPtr(AddrKey.of(a));
+            return self.inner.getPtr(AlignedAddr.of(a));
         }
         pub fn get(self: Self, a: Address) ?V {
-            return self.inner.get(AddrKey.of(a));
+            return self.inner.get(AlignedAddr.of(a));
         }
         pub fn contains(self: Self, a: Address) bool {
-            return self.inner.contains(AddrKey.of(a));
+            return self.inner.contains(AlignedAddr.of(a));
         }
         pub fn getOrPut(self: *Self, a: Address) std.mem.Allocator.Error!GetOrPutResult {
-            const r = try self.inner.getOrPut(AddrKey.of(a));
+            const r = try self.inner.getOrPut(AlignedAddr.of(a));
             return .{ .key_ptr = &r.key_ptr.bytes, .value_ptr = r.value_ptr, .found_existing = r.found_existing };
         }
         pub fn put(self: *Self, a: Address, v: V) std.mem.Allocator.Error!void {
-            return self.inner.put(AddrKey.of(a), v);
+            return self.inner.put(AlignedAddr.of(a), v);
         }
         pub fn fetchRemove(self: *Self, a: Address) ?KV {
-            const r = self.inner.fetchRemove(AddrKey.of(a)) orelse return null;
+            const r = self.inner.fetchRemove(AlignedAddr.of(a)) orelse return null;
             return .{ .key = r.key.bytes, .value = r.value };
         }
         pub fn remove(self: *Self, a: Address) bool {
-            return self.inner.remove(AddrKey.of(a));
+            return self.inner.remove(AlignedAddr.of(a));
         }
 
         pub const Iterator = struct {
@@ -492,62 +500,6 @@ pub const testing = struct {
         try std.testing.expectEqual(@as(?usize, null), result3);
     }
 
-    /// Guards the property `AddressContext` exists for: addresses that share a
-    /// long prefix must still spread across buckets.
-    pub fn testAddressHashSpread() !void {
-        const ctx = AddressContext{};
-        const n = 4096;
-        // Zig's HashMap takes the bucket from `hash & mask` and the fingerprint
-        // from `hash >> 57`, so check the low bits specifically, not just that
-        // the full u64s differ.
-        const mask: u64 = n - 1;
-
-        // Bytes each shape varies, for i < 4096 — a mixer can be blind to one
-        // chunk while handling the others:
-        //
-        //   tail, prefixed_tail   18-19  -> hi (the latter over a 0xAB background)
-        //   lo_high_bits           6-7   -> top of lo, low 48 bits zero
-        //   mid_word               8-9   -> mid
-        //   head_only              2-3   -> low half of lo
-        //
-        // `lo_high_bits` earns the second multiply in `mix64`: a lone multiply
-        // can't carry entropy downwards, so it puts all 4096 keys in one bucket.
-        // Don't move it to addr[8..16] — that drops the entropy into bits 0-15 and
-        // the shape stops discriminating. `mid_word` is what covers `mid`.
-        const Shape = enum { tail, prefixed_tail, lo_high_bits, mid_word, head_only };
-        for (std.enums.values(Shape)) |shape| {
-            var seen = [_]bool{false} ** n;
-            var distinct_buckets: usize = 0;
-
-            for (0..n) |i| {
-                var addr: Address = [_]u8{0} ** 20;
-                switch (shape) {
-                    // 0x00..00_0001_00000000_00000000_000000XX
-                    .tail => {
-                        addr[9] = 1;
-                        std.mem.writeInt(u32, addr[16..20], @intCast(i), .big);
-                    },
-                    // a ground-out CREATE2 prefix over a sequential tail
-                    .prefixed_tail => {
-                        @memset(addr[0..16], 0xAB);
-                        std.mem.writeInt(u32, addr[16..20], @intCast(i), .big);
-                    },
-                    .lo_high_bits => std.mem.writeInt(u64, addr[6..14], @intCast(i), .little),
-                    .mid_word => std.mem.writeInt(u64, addr[8..16], @intCast(i), .little),
-                    .head_only => std.mem.writeInt(u32, addr[0..4], @intCast(i), .big),
-                }
-                const bucket = ctx.hash(addr) & mask;
-                if (!seen[bucket]) {
-                    seen[bucket] = true;
-                    distinct_buckets += 1;
-                }
-            }
-
-            // A random hash fills ~63% of n buckets by the coupon-collector bound.
-            try std.testing.expect(distinct_buckets > n / 2);
-        }
-    }
-
     pub fn testSpecId() !void {
         try std.testing.expectEqual(SpecId.frontier, specIdFromString("Frontier"));
         try std.testing.expectEqual(SpecId.prague, specIdFromString("Prague"));
@@ -559,3 +511,7 @@ pub const testing = struct {
         try std.testing.expectEqualStrings("Prague", specIdToString(.prague));
     }
 };
+
+test {
+    _ = @import("address_tests.zig");
+}

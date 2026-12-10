@@ -565,7 +565,7 @@ pub const Account = struct {
 };
 
 /// EVM State is a mapping from addresses to accounts.
-pub const EvmState = primitives.AddrMap(Account);
+pub const EvmState = primitives.AlignedAddrMap(Account);
 
 /// EIP-1153 transient storage key.
 pub const TransientKey = struct { primitives.Address, primitives.StorageKey };
