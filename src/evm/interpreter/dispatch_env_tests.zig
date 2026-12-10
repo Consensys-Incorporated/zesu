@@ -15,6 +15,9 @@ const Interpreter = interpreter_mod.Interpreter;
 const ExtBytecode = interpreter_mod.ExtBytecode;
 const InputsImpl = interpreter_mod.InputsImpl;
 const Memory = @import("memory.zig").Memory;
+const gas_costs = @import("gas_costs.zig");
+const opcodes = @import("opcodes/main.zig");
+const InstructionFn = interpreter_mod.InstructionFn;
 
 const expectEqual = std.testing.expectEqual;
 const U = primitives.U256;
@@ -72,6 +75,7 @@ const InterpResult = struct {
 
 test "dispatch env: each inlined read pushes the host value for G_BASE" {
     var ctx = makeCtx(.amsterdam);
+    defer ctx.journaled_state.deinit();
     const cases = [_]struct { op: u8, want: U }{
         .{ .op = 0x32, .want = host_module.addressToU256(ORIGIN_ADDR) },
         .{ .op = 0x3A, .want = 10 }, // min(50, 7 + 3)
@@ -101,6 +105,7 @@ test "dispatch env: a fork gate closed before the opcode's fork is invalid" {
     };
     for (cases) |c| {
         var ctx = makeCtx(c.spec);
+        defer ctx.journaled_state.deinit();
         const got = try runOne(c.op, c.spec, &ctx);
         try expectEqual(.invalid_opcode, got.result);
         try expectEqual(@as(?U, null), got.top);
@@ -109,6 +114,7 @@ test "dispatch env: a fork gate closed before the opcode's fork is invalid" {
 
 test "dispatch env: SLOTNUM without a slot number is invalid" {
     var ctx = makeCtx(.amsterdam);
+    defer ctx.journaled_state.deinit();
     ctx.block.slot_number = null;
     const got = try runOne(0x4B, .amsterdam, &ctx);
     try expectEqual(.invalid_opcode, got.result);
@@ -124,6 +130,7 @@ test "dispatch env: a hostless frame takes the table handler" {
 
 test "dispatch env: a push onto a full stack overflows" {
     var ctx = makeCtx(.amsterdam);
+    defer ctx.journaled_state.deinit();
     // 1024 PUSH0s fill the stack; the 1025th push is TIMESTAMP.
     var code: [1025]u8 = undefined;
     @memset(code[0..1024], 0x5F);
@@ -133,4 +140,94 @@ test "dispatch env: a push onto a full stack overflows" {
     var host = Host.fromCtx(&ctx, null);
     const table = protocol_schedule.makeInstructionTable(.amsterdam);
     try expectEqual(.stack_overflow, interp.runWithHost(&table, &host));
+}
+
+// ---------------------------------------------------------------------------
+// The inlined arm charges G_BASE and reads the host directly, where the table
+// path charges `static_gas` and calls the entry's handler. These tests pin the
+// assumptions that make the two interchangeable.
+// ---------------------------------------------------------------------------
+
+const env_ops = [_]struct { op: u8, handler: InstructionFn, fork: primitives.SpecId }{
+    .{ .op = 0x32, .handler = opcodes.opOrigin, .fork = .frontier },
+    .{ .op = 0x3A, .handler = opcodes.opGasprice, .fork = .frontier },
+    .{ .op = 0x41, .handler = opcodes.opCoinbase, .fork = .frontier },
+    .{ .op = 0x42, .handler = opcodes.opTimestamp, .fork = .frontier },
+    .{ .op = 0x43, .handler = opcodes.opNumber, .fork = .frontier },
+    .{ .op = 0x45, .handler = opcodes.opGaslimit, .fork = .frontier },
+    .{ .op = 0x46, .handler = opcodes.opChainid, .fork = .istanbul },
+    .{ .op = 0x48, .handler = opcodes.opBasefee, .fork = .london },
+    .{ .op = 0x4A, .handler = opcodes.opBlobbasefee, .fork = .cancun },
+    .{ .op = 0x4B, .handler = opcodes.opSlotnum, .fork = .amsterdam },
+};
+
+test "dispatch env: every fork's table charges G_BASE and runs the shared handler once enabled" {
+    for (std.enums.values(primitives.SpecId)) |spec| {
+        const table = protocol_schedule.makeInstructionTable(spec);
+        for (env_ops) |e| {
+            if (!primitives.isEnabledIn(spec, e.fork)) continue;
+            errdefer std.debug.print("fork {s}, opcode 0x{x:0>2}\n", .{ primitives.specIdToString(spec), e.op });
+            try expectEqual(@as(u64, gas_costs.G_BASE), table[e.op].static_gas);
+            try expectEqual(e.handler, table[e.op].func);
+        }
+    }
+}
+
+fn newInterpGas(code: []const u8, spec: primitives.SpecId, gas_limit: u64) Interpreter {
+    return Interpreter.new(
+        Memory.new(),
+        ExtBytecode.newOwned(bytecode_mod.Bytecode.newLegacy(code)),
+        InputsImpl.default(),
+        false,
+        spec,
+        gas_limit,
+    );
+}
+
+/// Run `code` through the dispatch loop and again one `stepWithHost` at a time (which
+/// always goes through the table), and require identical outcomes.
+fn expectDispatchMatchesTable(code: []const u8, spec: primitives.SpecId, gas_limit: u64, ctx: *context_mod.DefaultContext) !void {
+    const table = protocol_schedule.makeInstructionTable(spec);
+    var host = Host.fromCtx(ctx, null);
+
+    var fast = newInterpGas(code, spec, gas_limit);
+    defer fast.deinit();
+    var slow = newInterpGas(code, spec, gas_limit);
+    defer slow.deinit();
+
+    const fast_result = fast.runWithHost(&table, &host);
+    while (slow.bytecode.isNotEnd()) slow.stepWithHost(&table, &host);
+
+    try expectEqual(slow.result, fast_result);
+    try expectEqual(slow.gas.remaining, fast.gas.remaining);
+    try expectEqual(slow.bytecode.pc, fast.bytecode.pc);
+    try expectEqual(slow.stack.len(), fast.stack.len());
+    for (0..slow.stack.len()) |i| {
+        try expectEqual(slow.stack.peekUnsafe(i), fast.stack.peekUnsafe(i));
+    }
+}
+
+test "dispatch env: dispatch matches the table path on every fork" {
+    for (std.enums.values(primitives.SpecId)) |spec| {
+        var ctx = makeCtx(spec);
+        defer ctx.journaled_state.deinit();
+        for (env_ops) |e| {
+            errdefer std.debug.print("fork {s}, opcode 0x{x:0>2}\n", .{ primitives.specIdToString(spec), e.op });
+            try expectDispatchMatchesTable(&.{e.op}, spec, GAS, &ctx);
+        }
+    }
+}
+
+test "dispatch env: out of gas and stack overflow match the table path" {
+    var ctx = makeCtx(.amsterdam);
+    defer ctx.journaled_state.deinit();
+    var flood = [_]u8{0} ** 1025;
+    for (env_ops) |e| {
+        errdefer std.debug.print("opcode 0x{x:0>2}\n", .{e.op});
+        // One unit short of G_BASE.
+        try expectDispatchMatchesTable(&.{e.op}, .amsterdam, gas_costs.G_BASE - 1, &ctx);
+        // The 1025th push overflows the 1024-word stack.
+        @memset(&flood, e.op);
+        try expectDispatchMatchesTable(&flood, .amsterdam, GAS, &ctx);
+    }
 }

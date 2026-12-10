@@ -733,8 +733,13 @@ fn runDispatch(
     const has_push0 = primitives.isEnabledIn(self.runtime_flags.spec_id, .shanghai);
     // EIP-211. Loop-invariant like has_shifts.
     const has_returndata = primitives.isEnabledIn(self.runtime_flags.spec_id, .byzantium);
-    // Gates CHAINID, BASEFEE, BLOBBASEFEE and SLOTNUM (see envWord); fixed for the frame.
-    const spec = self.runtime_flags.spec_id;
+    // EIP-1344, EIP-3198, EIP-7516 and SLOTNUM. Loop-invariant like has_shifts.
+    const env_gates = EnvGates{
+        .chainid = primitives.isEnabledIn(self.runtime_flags.spec_id, .istanbul),
+        .basefee = primitives.isEnabledIn(self.runtime_flags.spec_id, .london),
+        .blobbasefee = primitives.isEnabledIn(self.runtime_flags.spec_id, .cancun),
+        .slotnum = primitives.isEnabledIn(self.runtime_flags.spec_id, .amsterdam),
+    };
 
     var r = Regs{
         .pc = self.bytecode.pc,
@@ -1045,8 +1050,9 @@ fn runDispatch(
         0x32, 0x3A, 0x41, 0x42, 0x43, 0x45, 0x46, 0x48, 0x4A, 0x4B => |op| {
             r.pc += 1;
             const v: ?primitives.U256 = switch (op) {
-                inline 0x32, 0x3A, 0x41, 0x42, 0x43, 0x45, 0x46, 0x48, 0x4A, 0x4B => |env_op| envWord(ctx.host, env_op, spec),
-                else => unreachable,
+                inline 0x32, 0x3A, 0x41, 0x42, 0x43, 0x45, 0x46, 0x48, 0x4A, 0x4B => |env_op| envWord(ctx.host, env_op, env_gates),
+                // An opcode missing from the inner list still gets its table handler.
+                else => null,
             };
             if (v) |w| {
                 if (!pushReg(self, &r, gas_costs.G_BASE, w)) return;
@@ -1068,9 +1074,12 @@ fn runDispatch(
     }
 }
 
+/// Fork gates for the inlined env reads, computed once per frame in runDispatch.
+const EnvGates = struct { chainid: bool, basefee: bool, blobbasefee: bool, slotnum: bool };
+
 /// The value an inlined host read pushes, or null when the table's handler must run
 /// instead: no host, a closed fork gate, or no slot number (those handlers halt).
-inline fn envWord(host: ?*Host, comptime op: u8, spec: primitives.SpecId) ?primitives.U256 {
+inline fn envWord(host: ?*Host, comptime op: u8, gates: EnvGates) ?primitives.U256 {
     const h = host orelse return null;
     return switch (op) {
         0x32 => host_mod.addressToU256(h.origin()),
@@ -1079,10 +1088,10 @@ inline fn envWord(host: ?*Host, comptime op: u8, spec: primitives.SpecId) ?primi
         0x42 => h.timestamp(),
         0x43 => h.blockNumber(),
         0x45 => h.blockGasLimit(),
-        0x46 => if (primitives.isEnabledIn(spec, .istanbul)) h.chainId() else null,
-        0x48 => if (primitives.isEnabledIn(spec, .london)) h.basefee() else null,
-        0x4A => if (primitives.isEnabledIn(spec, .cancun)) h.blobBasefee() else null,
-        0x4B => if (primitives.isEnabledIn(spec, .amsterdam)) (if (h.slotNumber()) |slot| slot else null) else null,
+        0x46 => if (gates.chainid) h.chainId() else null,
+        0x48 => if (gates.basefee) h.basefee() else null,
+        0x4A => if (gates.blobbasefee) h.blobBasefee() else null,
+        0x4B => if (gates.slotnum) (if (h.slotNumber()) |slot| slot else null) else null,
         else => unreachable,
     };
 }
