@@ -152,7 +152,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406 # v2.2.1
@@ -167,7 +167,7 @@ jobs:
 
       - name: Cache transaction fixtures
         id: fixtures-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: spec-tests/fixtures/transaction_tests
           key: transaction-fixtures-${{ hashFiles('build.zig') }}
@@ -202,11 +202,11 @@ jobs:
       # Its zisk build compiles this checkout's zesu through addGuestObject.
       # Bump when the guest ABI or memory map changes. The ZisK version is read
       # from that commit's own workflow, so the two cannot drift apart.
-      ZKVM_REF: "ab5bffcce224a8a211ac03a1e3c29940c62da7c7"
+      ZKVM_REF: "1f3ef3d975994e41e42620bb6678d42874c304b5"
       # Host Rust, and the ZisK guest toolchain (0xPolygonHermez/rust tag). ziskup installs the
       # newest `zisk-<major>.x.y` toolchain for the pinned ZisK; the toolchain step below then
       # re-installs this exact tag. Keep the major in step with ZisK's TOOLCHAIN_MAJOR
-      # (4 for ZisK 1.3.x) when ZKVM_REF moves ZisK.
+      # (4 for ZisK 1.3.x and 1.4.x) when ZKVM_REF moves ZisK.
       RUST_VERSION: "1.98.1"
       ZISK_RUST_TOOLCHAIN: "zisk-4.0.0"
 

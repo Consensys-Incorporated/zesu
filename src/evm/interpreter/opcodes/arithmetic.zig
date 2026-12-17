@@ -192,7 +192,7 @@ pub fn modU256(a: primitives.U256, b: primitives.U256) primitives.U256 {
 inline fn limbShr(a: [4]u64, sh: usize) [4]u64 {
     const w = sh >> 6;
     const s: u6 = @truncate(sh);
-    var r = [_]u64{0} ** 4;
+    var r: [4]u64 = @splat(0);
     for (0..4) |i| {
         if (i + w >= 4) break;
         r[i] = a[i + w] >> s;
@@ -205,7 +205,7 @@ inline fn limbShr(a: [4]u64, sh: usize) [4]u64 {
 inline fn limbLowBits(a: [4]u64, sh: usize) [4]u64 {
     const w = sh >> 6;
     const s: u6 = @truncate(sh);
-    var r = [_]u64{0} ** 4;
+    var r: [4]u64 = @splat(0);
     for (0..4) |i| {
         if (i < w) {
             r[i] = a[i];
@@ -368,7 +368,7 @@ pub inline fn limbLessThan(a: [4]u64, b: [4]u64) bool {
 pub fn mulFull(a: primitives.U256, b: primitives.U256) [8]u64 {
     const al = toLimbs(a);
     const bl = toLimbs(b);
-    var result = [_]u64{0} ** 8;
+    var result: [8]u64 = @splat(0);
 
     inline for (0..4) |i| {
         var carry: u128 = 0;
@@ -395,7 +395,7 @@ pub inline fn limbMod(comptime M: comptime_int, a: [M]u64, b: [4]u64) [4]u64 {
             break;
         }
     }
-    if (n == 0) return [_]u64{0} ** 4; // divisor is zero
+    if (n == 0) return @as([4]u64, @splat(0)); // divisor is zero
 
     // Power-of-two divisor: the remainder is the low k bits of the dividend,
     // whatever M is (see `limbDivMod`).
@@ -425,7 +425,7 @@ pub inline fn limbMod(comptime M: comptime_int, a: [M]u64, b: [4]u64) [4]u64 {
         const d_norm = d << shift;
 
         // Shift entire dividend by `shift` bits
-        var u_shifted: [M + 1]u64 = [_]u64{0} ** (M + 1);
+        var u_shifted: [M + 1]u64 = @splat(0);
         if (shift == 0) {
             for (0..M) |i| u_shifted[i] = a[i];
         } else {
@@ -470,7 +470,7 @@ inline fn knuthMod(comptime M: comptime_int, comptime N: comptime_int, a: [M]u64
     const shift: u6 = @intCast(@clz(b[n - 1]));
 
     // Shift divisor
-    var v = [_]u64{0} ** 4;
+    var v: [4]u64 = @splat(0);
     if (shift == 0) {
         for (0..n) |i| v[i] = b[i];
     } else {
@@ -482,7 +482,7 @@ inline fn knuthMod(comptime M: comptime_int, comptime N: comptime_int, a: [M]u64
     }
 
     // Shift dividend (need M+1 limbs for overflow)
-    var u: [M + 1]u64 = [_]u64{0} ** (M + 1);
+    var u: [M + 1]u64 = @splat(0);
     if (shift == 0) {
         for (0..M) |i| u[i] = a[i];
     } else {
@@ -565,7 +565,7 @@ inline fn knuthMod(comptime M: comptime_int, comptime N: comptime_int, a: [M]u64
     }
 
     // Denormalize remainder
-    var r_limbs = [_]u64{0} ** 4;
+    var r_limbs: [4]u64 = @splat(0);
     if (shift == 0) {
         for (0..n) |i| r_limbs[i] = u[i];
     } else {
@@ -590,7 +590,7 @@ pub const QuotRem = struct { q: [4]u64, r: [4]u64 };
 /// limbs stay in registers and the divisor classification folds against the
 /// caller's operands.
 pub inline fn limbDivMod(a: [4]u64, b: [4]u64) QuotRem {
-    const zero = [_]u64{0} ** 4;
+    const zero: [4]u64 = @splat(0);
 
     var n: usize = 0;
     for (0..4) |i| {
@@ -631,7 +631,7 @@ pub inline fn limbDivMod(a: [4]u64, b: [4]u64) QuotRem {
         const shift: u6 = @intCast(@clz(d));
         const d_norm = d << shift;
 
-        var u_shifted: [5]u64 = [_]u64{0} ** 5;
+        var u_shifted: [5]u64 = @splat(0);
         if (shift == 0) {
             for (0..4) |i| u_shifted[i] = a[i];
         } else {
@@ -665,11 +665,11 @@ pub inline fn limbDivMod(a: [4]u64, b: [4]u64) QuotRem {
 
 /// The Knuth Algorithm D core of `limbDivMod` for an N-limb divisor (2 <= N <= 4).
 inline fn knuthDivMod(comptime N: comptime_int, a: [4]u64, b: [4]u64) QuotRem {
-    const zero = [_]u64{0} ** 4;
+    const zero: [4]u64 = @splat(0);
     const n = N;
     const shift: u6 = @intCast(@clz(b[n - 1]));
 
-    var v = [_]u64{0} ** 4;
+    var v: [4]u64 = @splat(0);
     if (shift == 0) {
         for (0..n) |i| v[i] = b[i];
     } else {
@@ -680,7 +680,7 @@ inline fn knuthDivMod(comptime N: comptime_int, a: [4]u64, b: [4]u64) QuotRem {
         }
     }
 
-    var u: [5]u64 = [_]u64{0} ** 5;
+    var u: [5]u64 = @splat(0);
     if (shift == 0) {
         for (0..4) |i| u[i] = a[i];
     } else {
@@ -777,26 +777,69 @@ pub fn mod512by256(a: [8]u64, b: [4]u64) primitives.U256 {
     return fromLimbs(limbMod(8, a, b));
 }
 
-/// Square-and-multiply modular exponentiation (mod 2^256).
+/// Modular exponentiation (mod 2^256).
+///
+/// An exponent that fits one limb (the common on-chain case: `10**decimals`, `2**n`,
+/// `256**k`) uses plain right-to-left square-and-multiply. A wider one uses a left-to-right
+/// fixed 4-bit window, which trades a 14-operation table build for about 60 multiplies
+/// instead of about 128 on a random 256-bit exponent; the squarings are the same either way.
+/// A sliding window needs fewer multiplies still, but on ZisK its per-bit scanning cost more
+/// than the multiplies it saved (+17% steps on exp_bench_arithmetic against this version's -17%).
 pub fn expMod256(base: primitives.U256, exp: primitives.U256) primitives.U256 {
     if (exp == 0) return 1;
     const el = toLimbs(exp);
-    var result = [4]u64{ 1, 0, 0, 0 };
-    var b = toLimbs(base);
-    // Highest non-zero exponent limb: the loop below never squares past the top bit.
+    const b = toLimbs(base);
+    if (el[1] | el[2] | el[3] == 0) return fromLimbs(expBinary(b, el[0]));
+    return fromLimbs(expWindow(b, el));
+}
+
+/// b^e mod 2^256 for a one-limb exponent e != 0: right-to-left square-and-multiply, with
+/// no squaring past the top bit.
+inline fn expBinary(base: [4]u64, exp: u64) [4]u64 {
+    var r = [4]u64{ 1, 0, 0, 0 };
+    var b = base;
+    var e = exp;
+    while (true) {
+        if (e & 1 == 1) r = mulLow(r, b);
+        e >>= 1;
+        if (e == 0) return r;
+        b = sqrLow(b);
+    }
+}
+
+/// b^e mod 2^256 for an exponent of at least two limbs: left-to-right fixed 4-bit window.
+/// Nibbles never straddle a limb, so each one is an in-register shift of the current limb.
+inline fn expWindow(base: [4]u64, el: [4]u64) [4]u64 {
+    var pow: [16][4]u64 = undefined;
+    pow[1] = base;
+    inline for (2..16) |k| pow[k] = if (k % 2 == 0) sqrLow(pow[k / 2]) else mulLow(pow[k - 1], base);
+
+    // The caller routes one-limb exponents elsewhere, so a limb above limb 0 is non-zero
+    // and the scan stops before underflowing.
     var top: usize = 3;
     while (el[top] == 0) top -= 1;
-    for (0..top + 1) |i| {
-        var e = el[i];
-        // Bits of this limb that still matter: all 64 below the top limb.
-        var bits: u32 = if (i < top) 64 else 64 - @as(u32, @clz(e));
-        while (bits > 0) : (bits -= 1) {
-            if (e & 1 == 1) result = mulLow(result, b);
-            e >>= 1;
-            if (bits > 1 or i < top) b = sqrLow(b);
+    std.debug.assert(top > 0);
+
+    // Seed r from the top non-zero nibble, then left-align the rest of the top limb.
+    var e = el[top];
+    const skip: u6 = @intCast(@clz(e) & ~@as(u32, 3)); // leading zero nibbles, in bits
+    e <<= skip;
+    var r = pow[e >> 60];
+    e <<= 4;
+    var n: u32 = 15 - @as(u32, skip) / 4; // nibbles left in this limb
+    var limb = top;
+    while (true) {
+        while (n > 0) : (n -= 1) {
+            r = sqrLow(sqrLow(sqrLow(sqrLow(r))));
+            const nib = e >> 60;
+            if (nib != 0) r = mulLow(r, pow[nib]);
+            e <<= 4;
         }
+        if (limb == 0) return r;
+        limb -= 1;
+        e = el[limb];
+        n = 16;
     }
-    return fromLimbs(result);
 }
 
 /// Low 256 bits of a * b over little-endian u64 limbs: the 10 limb products that reach them.

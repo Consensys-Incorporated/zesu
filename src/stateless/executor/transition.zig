@@ -49,7 +49,7 @@ pub const TransitionResult = struct {
     accepted_txs: []input.TxInput,
     chain_id: u64,
     bal_hash: ?[32]u8 = null,
-    requests_hash: [32]u8 = [_]u8{0} ** 32,
+    requests_hash: [32]u8 = @splat(0),
 };
 
 // ─── Dummy block hash ─────────────────────────────────────────────────────────
@@ -563,7 +563,7 @@ fn buildDb(
             const bc: bytecode_mod.Bytecode = if (acct.code.len == 23 and
                 acct.code[0] == 0xEF and acct.code[1] == 0x01 and acct.code[2] == 0x00)
             blk2: {
-                var delegation_addr: primitives.Address = [_]u8{0} ** 20;
+                var delegation_addr: primitives.Address = @splat(0);
                 @memcpy(&delegation_addr, acct.code[3..23]);
                 break :blk2 bytecode_mod.Bytecode{ .eip7702 = bytecode_mod.Eip7702Bytecode.new(delegation_addr) };
             } else bytecode_mod.Bytecode.newLegacy(acct.code);
@@ -807,9 +807,6 @@ pub fn transitionWithContext(
             }
         }
 
-        // 2. Compute tx hash
-        const tx_hash_val = tx_signing.txHash(arena, tx, chain_id) catch [_]u8{0} ** 32;
-
         // 3. Set up TxEnv
         ctx.tx.caller = sender;
         ctx.tx.nonce = tx.nonce orelse 0;
@@ -854,8 +851,8 @@ pub fn transitionWithContext(
                     const auth_hash = tx_signing.authorizationSigningHash(arena, &ai) catch @panic("out of memory");
                     const recid: u8 = if (ai.y_parity == 0) 0 else 1;
                     var auth_sig: [64]u8 = undefined;
-                    std.mem.writeInt(u256, auth_sig[0..32], ai.r, .big);
-                    std.mem.writeInt(u256, auth_sig[32..64], ai.s, .big);
+                    primitives.writeBe(u256, auth_sig[0..32], ai.r);
+                    primitives.writeBe(u256, auth_sig[32..64], ai.s);
                     var auth_pubkey: [64]u8 = undefined;
                     if (!accel.ecrecover(&auth_hash, &auth_sig, recid, &auth_pubkey)) break :blk context_mod.RecoveredAuthority.Invalid;
                     var auth_keccak: [32]u8 = undefined;
@@ -925,7 +922,7 @@ pub fn transitionWithContext(
                     .storage_keys = std.ArrayList(primitives.StorageKey).empty,
                 };
                 for (al_entry.storage_keys) |key| {
-                    const sk = std.mem.readInt(u256, &key, .big);
+                    const sk = primitives.readBe(u256, &key);
                     item.storage_keys.append(alloc_mod.get(), sk) catch @panic("out of memory");
                 }
                 al_items.append(alloc_mod.get(), item) catch @panic("out of memory");
@@ -1181,7 +1178,6 @@ pub fn transitionWithContext(
                 .topics = topics,
                 .data = try arena.dupe(u8, log.data),
                 .block_number = env.number,
-                .tx_hash = tx_hash_val,
                 .tx_index = tx_idx,
                 .block_hash = DUMMY_BLOCK_HASH,
                 .log_index = log_index_global,
@@ -1199,7 +1195,6 @@ pub fn transitionWithContext(
 
         try receipts.append(arena, Receipt{
             .type = tx.type,
-            .tx_hash = tx_hash_val,
             .tx_index = tx_idx,
             .block_hash = DUMMY_BLOCK_HASH,
             .block_number = env.number,
@@ -1307,6 +1302,11 @@ pub fn transitionWithContext(
         while (del_it.next()) |e| {
             if (e.value_ptr.*.status.self_destructed) {
                 if (amsterdam_no_burn and e.value_ptr.*.info.balance != 0) continue;
+                try deleted.append(arena, e.key_ptr.*);
+            } else if (e.value_ptr.*.status.touched and !e.value_ptr.*.status.loaded_as_not_existing and !post_alloc.contains(e.key_ptr.*)) {
+                // An account that existed and ends the block empty (EIP-161), such as one
+                // self-destructed and then touched again by a zero-amount withdrawal.
+                // Untouched (merely read) accounts keep their leaf.
                 try deleted.append(arena, e.key_ptr.*);
             }
         }
@@ -1577,6 +1577,9 @@ fn extractPostState(
                 !std.mem.eql(u8, &ch, &primitives.KECCAK_EMPTY)
             else
                 acct.code.len > 0;
+            // TODO(EIP-8253): acct.storage holds only this block's changed slots, and
+            // EIP-161 emptiness ignores storage. The term can only differ from EIP-161 for
+            // a nonce-0, code-less account with storage; drop it once EIP-8253 retires them.
             if (acct.nonce == 0 and acct.balance == 0 and !has_code and acct.storage.count() == 0) {
                 _ = post.remove(addr);
                 continue;

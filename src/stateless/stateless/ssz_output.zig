@@ -1,4 +1,4 @@
-//! SSZ serialization for SszStatelessValidationResult (tests-zkevm@v21.0.6 layout).
+//! SSZ serialization for SszStatelessValidationResult (tests-zkevm@v21.0.7 layout).
 //!
 //! Output layout (43 bytes, all fields fixed-size):
 //!   [0..32]  new_payload_request_root  Bytes32  SSZ hash_tree_root of SszNewPayloadRequest
@@ -97,7 +97,7 @@ fn zeroHash(depth: u8) [32]u8 {
 
 /// SSZ: hash_tree_root(list) = sha256(merkle_root || uint256_le(length))
 fn mixInLength(root: [32]u8, length: u64) [32]u8 {
-    var buf: [64]u8 = [_]u8{0} ** 64;
+    var buf: [64]u8 = @splat(0);
     @memcpy(buf[0..32], &root);
     std.mem.writeInt(u64, buf[32..40], length, .little);
     return sha2Bytes(&buf);
@@ -109,15 +109,12 @@ fn mixInLength(root: [32]u8, length: u64) [32]u8 {
 ///   leaves[0..len] are the actual values
 ///   leaves[len..2^depth] are all zero chunks.
 fn sparseRoot(leaves: []const [32]u8, depth: u8) [32]u8 {
-    if (depth == 0) {
-        return if (leaves.len >= 1) leaves[0] else [_]u8{0} ** 32;
-    }
+    if (leaves.len == 0) return zeroHash(depth);
+    if (depth == 0) return leaves[0];
     const half: usize = @as(usize, 1) << @intCast(depth - 1);
     const left_leaves = if (leaves.len > half) leaves[0..half] else leaves;
     const right_leaves = if (leaves.len > half) leaves[half..] else &[_][32]u8{};
-    const left = sparseRoot(left_leaves, depth - 1);
-    const right = if (leaves.len <= half) zeroHash(depth - 1) else sparseRoot(right_leaves, depth - 1);
-    return sha2(left, right);
+    return sha2(sparseRoot(left_leaves, depth - 1), sparseRoot(right_leaves, depth - 1));
 }
 
 /// Merkleize exactly N chunks (N must be a power of two).
@@ -182,7 +179,7 @@ fn htProgressiveByteList(alloc: std.mem.Allocator, data: []const u8) ![32]u8 {
 /// bits *are* the root.
 fn activeFields(comptime n: u8) [32]u8 {
     return comptime blk: {
-        var b: [32]u8 = .{0} ** 32;
+        var b: [32]u8 = @splat(0);
         for (0..n) |i| b[i / 8] |= @as(u8, 1) << @intCast(i % 8);
         break :blk b;
     };
@@ -197,7 +194,7 @@ fn progressiveContainerRoot(fields: []const [32]u8, comptime n_active: u8) [32]u
 // ── Primitive hash_tree_root helpers ─────────────────────────────────────────
 
 fn htU64(v: u64) [32]u8 {
-    var out: [32]u8 = [_]u8{0} ** 32;
+    var out: [32]u8 = @splat(0);
     std.mem.writeInt(u64, out[0..8], v, .little);
     return out;
 }
@@ -212,7 +209,7 @@ fn htBytes32(b: [32]u8) [32]u8 {
 }
 
 fn htBytes20(b: [20]u8) [32]u8 {
-    var out: [32]u8 = [_]u8{0} ** 32;
+    var out: [32]u8 = @splat(0);
     @memcpy(out[0..20], &b);
     return out;
 }
@@ -226,7 +223,7 @@ fn htBytes256(b: [256]u8) [32]u8 {
 
 /// ByteList[32]: max 32 bytes → 1 chunk limit.
 fn htByteList32(data: []const u8) [32]u8 {
-    var chunk: [32]u8 = [_]u8{0} ** 32;
+    var chunk: [32]u8 = @splat(0);
     const n = @min(data.len, 32);
     @memcpy(chunk[0..n], data[0..n]);
     // merkleize([chunk], limit=1) = chunk (single chunk, no reduction needed)
@@ -315,11 +312,11 @@ fn htWithdrawalList(alloc: std.mem.Allocator, withdrawals: []const input.Withdra
 
 // ── SszNewPayloadRequest hash_tree_root ───────────────────────────────────────
 
-/// hash_tree_root for ProgressiveList[Bytes32] (versioned_hashes).
+/// hash_tree_root for List[Bytes32, MAX_BLOB_COMMITMENTS_PER_BLOCK] (versioned_hashes).
 /// Bytes32 is a ByteVector, not a basic type, so elements are unpacked —
-/// each hash is already exactly one chunk.
+/// each hash is already exactly one chunk; 4096 = 2^12 leaves.
 fn htVersionedHashes(hashes: []const [32]u8) [32]u8 {
-    return progressiveListRoot(hashes);
+    return mixInLength(sparseRoot(hashes, 12), hashes.len);
 }
 
 // ── SszExecutionRequests hash_tree_root ──────────────────────────────────────
@@ -337,14 +334,14 @@ fn htVersionedHashes(hashes: []const [32]u8) [32]u8 {
 
 /// ByteVector[48]: 2 chunks — sha2(bytes[0..32], bytes[32..48] || 0*16).
 fn htBytes48(b: *const [48]u8) [32]u8 {
-    var c1: [32]u8 = [_]u8{0} ** 32;
+    var c1: [32]u8 = @splat(0);
     @memcpy(c1[0..16], b[32..48]);
     return sha2(b[0..32].*, c1);
 }
 
 /// ByteVector[96]: 3 chunks → merkleize(c0, c1, c2, 0).
 fn htBytes96(b: *const [96]u8) [32]u8 {
-    return sha2(sha2(b[0..32].*, b[32..64].*), sha2(b[64..96].*, [_]u8{0} ** 32));
+    return sha2(sha2(b[0..32].*, b[32..64].*), sha2(b[64..96].*, @as([32]u8, @splat(0))));
 }
 
 fn htDepositRequest(bytes: *const [192]u8) [32]u8 {
@@ -355,9 +352,9 @@ fn htDepositRequest(bytes: *const [192]u8) [32]u8 {
         htU64(std.mem.readInt(u64, bytes[80..88], .little)),
         htBytes96(bytes[88..184]),
         htU64(std.mem.readInt(u64, bytes[184..192], .little)),
-        [_]u8{0} ** 32,
-        [_]u8{0} ** 32,
-        [_]u8{0} ** 32,
+        @as([32]u8, @splat(0)),
+        @as([32]u8, @splat(0)),
+        @as([32]u8, @splat(0)),
     };
     return merkleizeExact(&chunks);
 }
@@ -368,7 +365,7 @@ fn htWithdrawalRequest(bytes: *const [76]u8) [32]u8 {
         htBytes20(bytes[0..20].*),
         htBytes48(bytes[20..68]),
         htU64(std.mem.readInt(u64, bytes[68..76], .little)),
-        [_]u8{0} ** 32,
+        @as([32]u8, @splat(0)),
     };
     return merkleizeExact(&chunks);
 }
@@ -379,7 +376,7 @@ fn htConsolidationRequest(bytes: *const [116]u8) [32]u8 {
         htBytes20(bytes[0..20].*),
         htBytes48(bytes[20..68]),
         htBytes48(bytes[68..116]),
-        [_]u8{0} ** 32,
+        @as([32]u8, @splat(0)),
     };
     return merkleizeExact(&chunks);
 }
@@ -436,9 +433,9 @@ fn htExecutionRequests(alloc: std.mem.Allocator, er: input.ExecutionRequests) ![
 /// Compute the SSZ hash_tree_root of SszNewPayloadRequest.
 /// This is the `new_payload_request_root` field in the output.
 ///
-/// SszNewPayloadRequest is a plain Container with 4 fields (already power of 2):
+/// SszNewPayloadRequest is a ProgressiveContainer(active_fields=[1] * 4):
 ///   execution_payload:        SszExecutionPayload
-///   versioned_hashes:         ProgressiveList[Bytes32]
+///   versioned_hashes:         List[Bytes32, MAX_BLOB_COMMITMENTS_PER_BLOCK]
 ///   parent_beacon_block_root: Bytes32
 ///   execution_requests:       SszExecutionRequests
 pub fn newPayloadRequestRoot(
@@ -450,8 +447,7 @@ pub fn newPayloadRequestRoot(
     const h2 = htBytes32(req.parent_beacon_block_root);
     const h3 = try htExecutionRequests(alloc, req.execution_requests);
 
-    // merkleize([h0, h1, h2, h3]): 4 chunks, power of 2
-    return sha2(sha2(h0, h1), sha2(h2, h3));
+    return progressiveContainerRoot(&.{ h0, h1, h2, h3 }, 4);
 }
 
 // ── Serialize output ──────────────────────────────────────────────────────────
@@ -461,7 +457,7 @@ pub const OUTPUT_SIZE: usize = 43;
 
 /// EIP-8025 "default failed" output, committed when the SSZ input cannot be decoded
 /// (reference stateless_guest `_default_failed_stateless_output`): all zeroes.
-pub const DEFAULT_FAILED_OUTPUT: [OUTPUT_SIZE]u8 = .{0} ** OUTPUT_SIZE;
+pub const DEFAULT_FAILED_OUTPUT: [OUTPUT_SIZE]u8 = @splat(0);
 
 /// Serialize SszStatelessValidationResult (layout in the file header).
 pub fn serialize(

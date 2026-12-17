@@ -1,6 +1,7 @@
 //! Post-execution commitments: state root (witness delta via computeStateRootDelta, or
 //! from scratch via computeStateRoot), receipts/transactions roots and the logs hash.
 const std = @import("std");
+const primitives = @import("primitives");
 
 const types = @import("executor_types");
 const rlp = @import("./rlp_encode.zig");
@@ -177,7 +178,7 @@ pub fn sortChanges(alloc: std.mem.Allocator, changes: []mpt.BatchChange) ![]mpt.
         std.sort.insertion(mpt.BatchChange, changes, {}, changeKeyLessThan);
         return changes;
     }
-    var start = [_]u32{0} ** 257;
+    var start: [257]u32 = @splat(0);
     for (changes) |*c| start[@as(usize, c.key[0]) + 1] += 1;
     for (1..257) |i| start[i] += start[i - 1];
     const sorted = try alloc.alloc(mpt.BatchChange, changes.len);
@@ -245,7 +246,7 @@ fn computeStorageRootBatch(
     var it = account.storage.iterator();
     while (it.next()) |entry| {
         var slot_key: [32]u8 = undefined;
-        std.mem.writeInt(u256, &slot_key, entry.key_ptr.*, .big);
+        primitives.writeBe(u256, &slot_key, entry.key_ptr.*);
         const slot_hash = mpt.keccak256(&slot_key);
         const val: u256 = entry.value_ptr.*;
         const val_enc: ?[]const u8 = if (val == 0) null else blk: {
@@ -271,7 +272,7 @@ fn computeStorageRootScratch(alloc: std.mem.Allocator, account: types.AllocAccou
     while (it.next()) |entry| {
         if (entry.value_ptr.* == 0) continue;
         var slot_key: [32]u8 = undefined;
-        std.mem.writeInt(u256, &slot_key, entry.key_ptr.*, .big);
+        primitives.writeBe(u256, &slot_key, entry.key_ptr.*);
         items[i].key = try alloc.dupe(u8, &mpt_builder.keccak256(&slot_key));
         items[i].value = try rlp.encodeU256(alloc, entry.value_ptr.*);
         i += 1;
@@ -293,7 +294,7 @@ fn computeStorageRoot(
         var it = account.storage.iterator();
         while (it.next()) |entry| {
             var slot_key: [32]u8 = undefined;
-            std.mem.writeInt(u256, &slot_key, entry.key_ptr.*, .big);
+            primitives.writeBe(u256, &slot_key, entry.key_ptr.*);
             try mpt.updateStorageChained(alloc, &root, slot_key, entry.value_ptr.*, pool, &extra);
         }
         return root;
@@ -357,43 +358,53 @@ fn writeUintRlp(out: []u8, n: u256) usize {
     }
     const len = (256 - @as(usize, @clz(n)) + 7) / 8;
     var buf: [32]u8 = undefined;
-    std.mem.writeInt(u256, &buf, n, .big);
+    primitives.writeBe(u256, &buf, n);
     out[0] = @intCast(0x80 + len);
     @memcpy(out[1..][0..len], buf[32 - len ..]);
     return 1 + len;
 }
 
-fn encodeReceiptRlp(alloc: std.mem.Allocator, receipt: types.Receipt) ![]u8 {
-    // Encode logs
-    var log_items = std.ArrayListUnmanaged([]const u8).empty;
-    for (receipt.logs) |log| {
-        var topic_items = std.ArrayListUnmanaged([]const u8).empty;
-        for (log.topics) |t| try topic_items.append(alloc, try rlp.encodeBytes(alloc, &t));
-        const log_parts = [_][]const u8{
-            try rlp.encodeBytes(alloc, &log.address),
-            try rlp.encodeList(alloc, topic_items.items),
-            try rlp.encodeBytes(alloc, log.data),
-        };
-        try log_items.append(alloc, try rlp.encodeList(alloc, &log_parts));
+/// Typed receipt RLP (`type ++ rlp(body)` for typed, `rlp(body)` for legacy), sized up
+/// front and written in one pass, as the generic rlp helpers would encode it.
+pub fn encodeReceiptRlp(alloc: std.mem.Allocator, receipt: types.Receipt) ![]u8 {
+    var logs_payload: usize = 0;
+    for (receipt.logs) |log| logs_payload += rlp.listLen(logPayloadLen(log));
+    // Pre-Byzantium (EIP-658): first field is the 32-byte stateRoot. Post-Byzantium: the
+    // status byte, 0x01 for success and the empty string for failure; both are 1 byte.
+    const first_len: usize = if (receipt.state_root != null) hash_rlp_len else 1;
+    const payload = first_len + rlp.uintLen(u64, receipt.cumulative_gas_used) +
+        rlp.strLen(&receipt.logs_bloom) + rlp.listLen(logs_payload);
+    const type_len: usize = @intFromBool(receipt.type != 0);
+    const out = try alloc.alloc(u8, type_len + rlp.listLen(payload));
+    errdefer alloc.free(out);
+
+    var w = rlp.Writer{ .buf = out };
+    if (type_len != 0) w.byte(receipt.type);
+    w.listHeader(payload);
+    if (receipt.state_root) |sr| {
+        w.str(&sr);
+    } else {
+        w.str(if (receipt.status == 1) &.{0x01} else &.{});
     }
-    const bloom_bytes: []const u8 = &receipt.logs_bloom;
-    // Pre-Byzantium (EIP-658): first field is 32-byte stateRoot.
-    // Post-Byzantium: first field is 1-byte status (0x01 = success, 0x00 = failure).
-    const first_field = if (receipt.state_root) |sr|
-        try rlp.encodeBytes(alloc, &sr)
-    else
-        try rlp.encodeBytes(alloc, if (receipt.status == 1) &.{0x01} else &.{});
-    const parts = [_][]const u8{
-        first_field,
-        try rlp.encodeU64(alloc, receipt.cumulative_gas_used),
-        try rlp.encodeBytes(alloc, bloom_bytes),
-        try rlp.encodeList(alloc, log_items.items),
-    };
-    const body = try rlp.encodeList(alloc, &parts);
-    return if (receipt.type == 0)
-        body
-    else
-        rlp.concat(alloc, &.{ &.{receipt.type}, body });
+    w.uint(u64, receipt.cumulative_gas_used);
+    w.str(&receipt.logs_bloom);
+    w.listHeader(logs_payload);
+    for (receipt.logs) |log| {
+        // [address, [topic, ...], data]
+        w.listHeader(logPayloadLen(log));
+        w.str(&log.address);
+        w.listHeader(log.topics.len * hash_rlp_len);
+        for (log.topics) |*t| w.str(t);
+        w.str(log.data);
+    }
+    // Not an assert: release builds are ReleaseFast, where a sizing/write mismatch would
+    // otherwise leave part of the receipt uninitialised.
+    if (w.pos != out.len) return error.ReceiptSizeMismatch;
+    return out;
+}
+
+fn logPayloadLen(log: types.Log) usize {
+    return rlp.strLen(&log.address) + rlp.listLen(log.topics.len * hash_rlp_len) + rlp.strLen(log.data);
 }
 
 /// RLP-encode a transaction index as the trie key.
