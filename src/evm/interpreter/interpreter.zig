@@ -555,36 +555,74 @@ inline fn opcodeAt(code: []const u8, pc: usize) u8 {
 ///
 /// Kept in locals because LLVM cannot register-allocate them through `self`: a pushed
 /// word's limb stores may alias `stack.length` (Zig has no type-based alias analysis).
-const Regs = struct {
-    pc: usize,
-    gas: u64,
-    /// Stack length.
-    sp: usize,
-    /// Stack base; the backing store is fixed for the frame.
-    sb: [*]primitives.U256,
-};
+///
+/// The lean loop (`lean`) keeps `gas` as the gas left minus GAS_RESERVE. Every arm that
+/// does not only push tests `gas` before it debits (`charge`), and hands the frame to the
+/// checked loop when the test fails, so `gas >= 0` after it; so does `resumed` after a
+/// handler. From there only pushing arms run untested, and the stack bounds them: at most
+/// STACK_LIMIT + 1 of them reach their debit before one halts on overflow. The reserve
+/// covers that, so an untested debit never takes the gas left below zero and the lean
+/// loop accounts gas exactly as the checked loop does.
+fn Regs(comptime lean: bool, comptime check_pending: bool) type {
+    return struct {
+        const is_lean = lean;
+        const pending = check_pending;
 
-inline fn spill(self: *Interpreter, r: *const Regs) void {
+        pc: usize,
+        gas: if (lean) i64 else u64,
+        /// Stack length.
+        sp: usize,
+        /// Stack base; the backing store is fixed for the frame.
+        sb: [*]primitives.U256,
+        table: *const InstructionTable,
+        ctx: *InstructionContext,
+    };
+}
+
+/// Gas the lean loop holds back: STACK_LIMIT + 1 pushes and the JUMPDEST a jump lands on.
+const GAS_RESERVE = 4096;
+
+comptime {
+    std.debug.assert(GAS_RESERVE >= (stack_mod.STACK_LIMIT + 1) * gas_costs.G_VERYLOW + gas_costs.G_JUMPDEST);
+}
+
+inline fn gasLeft(r: anytype) u64 {
+    return if (@TypeOf(r.*).is_lean) @intCast(r.gas + GAS_RESERVE) else r.gas;
+}
+
+inline fn spill(self: *Interpreter, r: anytype) void {
     self.bytecode.pc = r.pc;
-    self.gas.remaining = r.gas;
+    self.gas.remaining = gasLeft(r);
     self.stack.length = r.sp;
 }
 
-inline fn reload(self: *Interpreter, r: *Regs) void {
+inline fn reload(self: *Interpreter, r: anytype) void {
     r.pc = self.bytecode.pc;
-    r.gas = self.gas.remaining;
+    r.gas = if (@TypeOf(r.*).is_lean) @as(i64, @intCast(self.gas.remaining)) - GAS_RESERVE else self.gas.remaining;
     r.sp = self.stack.length;
 }
 
-/// Halt from an inlined arm. Errors consume all gas, as `halt` does.
-inline fn fail(self: *Interpreter, r: *Regs, res: InstructionResult) void {
-    if (res.isError()) r.gas = 0;
+/// Halt from an inlined arm. `halt` consumes all gas on an error.
+inline fn fail(self: *Interpreter, r: anytype, res: InstructionResult) void {
     spill(self, r);
     self.halt(res);
 }
 
-/// Charge static gas; on out-of-gas halt and return false.
-inline fn charge(self: *Interpreter, r: *Regs, cost: u64) bool {
+/// Charge static gas for the opcode at `r.pc - 1`. False if the frame halted out of gas
+/// or, in the lean loop, the checked loop took the frame over from that opcode.
+inline fn charge(self: *Interpreter, r: anytype, cost: u64) bool {
+    const R = @TypeOf(r.*);
+    if (R.is_lean) {
+        const c: i64 = @intCast(cost);
+        if (r.gas < c) {
+            r.pc -= 1;
+            spill(self, r);
+            runLoop(self, r.table, r.ctx, R.pending, false);
+            return false;
+        }
+        r.gas -= c;
+        return true;
+    }
     if (r.gas < cost) {
         fail(self, r, .out_of_gas);
         return false;
@@ -593,8 +631,46 @@ inline fn charge(self: *Interpreter, r: *Regs, cost: u64) bool {
     return true;
 }
 
+/// Charge static gas for an opcode that pushes one word and does nothing else.
+/// The lean loop does not test it (see `Regs`).
+inline fn chargePush(self: *Interpreter, r: anytype, comptime cost: u64) bool {
+    if (@TypeOf(r.*).is_lean) {
+        comptime std.debug.assert(cost <= gas_costs.G_VERYLOW);
+        r.gas -= cost;
+        return true;
+    }
+    return charge(self, r, cost);
+}
+
+/// Charge the JUMPDEST a taken jump landed on, right after the jump's own charge.
+inline fn chargeLanding(self: *Interpreter, r: anytype) bool {
+    if (@TypeOf(r.*).is_lean) {
+        r.gas -= gas_costs.G_JUMPDEST;
+        return true;
+    }
+    if (r.gas < gas_costs.G_JUMPDEST) {
+        fail(self, r, .out_of_gas);
+        return false;
+    }
+    r.gas -= gas_costs.G_JUMPDEST;
+    return true;
+}
+
+/// Read the state back after a handler. False if the frame halted or, in the lean loop,
+/// the reserve is spent and the checked loop finished the run.
+inline fn resumed(self: *Interpreter, r: anytype) bool {
+    const R = @TypeOf(r.*);
+    reload(self, r);
+    if (!self.bytecode.isNotEnd()) return false;
+    if (R.is_lean and r.gas < 0) {
+        if (!R.pending or self.pending == .none) runLoop(self, r.table, r.ctx, R.pending, false);
+        return false;
+    }
+    return true;
+}
+
 /// Pop two, push f(top, second). Gas is charged before the stack check, as in the handlers.
-inline fn binop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn (primitives.U256, primitives.U256) primitives.U256) bool {
+inline fn binop(self: *Interpreter, r: anytype, comptime cost: u64, comptime f: fn (primitives.U256, primitives.U256) primitives.U256) bool {
     if (!charge(self, r, cost)) return false;
     if (r.sp < 2) {
         fail(self, r, .stack_underflow);
@@ -608,7 +684,7 @@ inline fn binop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn
 }
 
 /// Replace the top with f(top).
-inline fn unop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn (primitives.U256) primitives.U256) bool {
+inline fn unop(self: *Interpreter, r: anytype, comptime cost: u64, comptime f: fn (primitives.U256) primitives.U256) bool {
     if (!charge(self, r, cost)) return false;
     if (r.sp < 1) {
         fail(self, r, .stack_underflow);
@@ -619,8 +695,8 @@ inline fn unop(self: *Interpreter, r: *Regs, comptime cost: u64, comptime f: fn 
 }
 
 /// Push `v` after charging `cost`.
-inline fn pushReg(self: *Interpreter, r: *Regs, comptime cost: u64, v: primitives.U256) bool {
-    if (!charge(self, r, cost)) return false;
+inline fn pushReg(self: *Interpreter, r: anytype, comptime cost: u64, v: primitives.U256) bool {
+    if (!chargePush(self, r, cost)) return false;
     if (r.sp >= stack_mod.STACK_LIMIT) {
         fail(self, r, .stack_overflow);
         return false;
@@ -631,12 +707,11 @@ inline fn pushReg(self: *Interpreter, r: *Regs, comptime cost: u64, v: primitive
 }
 
 /// Run a handler that goes through `self`/`ctx`. Returns false if it halted.
-inline fn viaSelf(self: *Interpreter, r: *Regs, comptime cost: u64, comptime handler: anytype, args: anytype) bool {
+inline fn viaSelf(self: *Interpreter, r: anytype, comptime cost: u64, comptime handler: anytype, args: anytype) bool {
     if (!charge(self, r, cost)) return false;
     spill(self, r);
     @call(.always_inline, handler, args);
-    reload(self, r);
-    return self.bytecode.isNotEnd();
+    return resumed(self, r);
 }
 
 const ops = struct {
@@ -710,6 +785,23 @@ fn runDispatch(
     ctx: *InstructionContext,
     comptime check_pending: bool,
 ) void {
+    // The lean loop needs its reserve, and gas that fits its signed register.
+    if (self.gas.remaining >= GAS_RESERVE and self.gas.remaining <= std.math.maxInt(i64)) {
+        runLoop(self, table, ctx, check_pending, true);
+    } else {
+        runLoop(self, table, ctx, check_pending, false);
+    }
+}
+
+fn runLoop(
+    self: *Interpreter,
+    table: *const InstructionTable,
+    ctx: *InstructionContext,
+    comptime check_pending: bool,
+    comptime lean: bool,
+) void {
+    // The 64 PUSH/DUP/SWAP arms each instantiate the generic helpers.
+    @setEvalBranchQuota(10_000);
     if (!self.bytecode.isNotEnd()) return;
     // Resolved once per frame (see opcodeAt) from the zero-padded executable copy, so
     // neither opcode fetch nor PUSH immediates check bounds.
@@ -734,12 +826,15 @@ fn runDispatch(
     // EIP-211. Loop-invariant like has_shifts.
     const has_returndata = primitives.isEnabledIn(self.runtime_flags.spec_id, .byzantium);
 
-    var r = Regs{
+    var r = Regs(lean, check_pending){
         .pc = self.bytecode.pc,
-        .gas = self.gas.remaining,
+        .gas = undefined,
         .sp = self.stack.length,
         .sb = self.stack.data.ptr,
+        .table = table,
+        .ctx = ctx,
     };
+    reload(self, &r);
 
     // Inlined arms return on any halt (through `fail`), so they continue without
     // re-testing `continue_execution`. `pending` is set only by the CALL/CREATE
@@ -914,7 +1009,7 @@ fn runDispatch(
                 return;
             };
             r.pc = d + 1;
-            if (!charge(self, &r, gas_costs.G_JUMPDEST)) return;
+            if (!chargeLanding(self, &r)) return;
             continue :sw opcodeAt(code, r.pc);
         },
         0x57 => { // JUMPI
@@ -933,7 +1028,7 @@ fn runDispatch(
                     return;
                 };
                 r.pc = d + 1;
-                if (!charge(self, &r, gas_costs.G_JUMPDEST)) return;
+                if (!chargeLanding(self, &r)) return;
             }
             continue :sw opcodeAt(code, r.pc);
         },
@@ -946,7 +1041,7 @@ fn runDispatch(
         inline 0x60...0x7F => |push_op| {
             const n = push_op - 0x60 + 1;
             r.pc += 1;
-            if (!charge(self, &r, gas_costs.G_VERYLOW)) return;
+            if (!chargePush(self, &r, gas_costs.G_VERYLOW)) return;
             if (r.sp >= stack_mod.STACK_LIMIT) {
                 fail(self, &r, .stack_overflow);
                 return;
@@ -967,7 +1062,7 @@ fn runDispatch(
         inline 0x80...0x8F => |dup_op| {
             const n = dup_op - 0x80 + 1;
             r.pc += 1;
-            if (!charge(self, &r, gas_costs.G_VERYLOW)) return;
+            if (!chargePush(self, &r, gas_costs.G_VERYLOW)) return;
             if (r.sp < n) {
                 fail(self, &r, .stack_underflow);
                 return;
@@ -996,12 +1091,12 @@ fn runDispatch(
         },
         0x5A => { // GAS: pushes the gas left after its own charge
             r.pc += 1;
-            if (!charge(self, &r, gas_costs.G_BASE)) return;
+            if (!chargePush(self, &r, gas_costs.G_BASE)) return;
             if (r.sp >= stack_mod.STACK_LIMIT) {
                 fail(self, &r, .stack_overflow);
                 return;
             }
-            r.sb[r.sp] = r.gas;
+            r.sb[r.sp] = gasLeft(&r);
             r.sp += 1;
             continue :sw opcodeAt(code, r.pc);
         },
@@ -1059,18 +1154,13 @@ inline fn coldReg(
     table: *const InstructionTable,
     ctx: *InstructionContext,
     op: u8,
-    r: *Regs,
+    r: anytype,
 ) bool {
     const entry = table[op];
-    if (r.gas < entry.static_gas) {
-        fail(self, r, .out_of_gas);
-        return false;
-    }
-    r.gas -= entry.static_gas;
+    if (!charge(self, r, entry.static_gas)) return false;
     spill(self, r);
     entry.func(ctx);
-    reload(self, r);
-    return self.bytecode.isNotEnd();
+    return resumed(self, r);
 }
 
 /// Calculate number of words from bytes
