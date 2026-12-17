@@ -57,6 +57,7 @@ test {
     // test root reaches, so suites not listed here are silently skipped.
     _ = @import("opcodes/bitwise_tests.zig");
     _ = @import("opcodes/comparison_tests.zig");
+    _ = @import("opcodes/call_tests.zig");
     _ = @import("opcodes/control_tests.zig");
     _ = @import("opcodes/create_tests.zig");
     _ = @import("opcodes/keccak_tests.zig");
