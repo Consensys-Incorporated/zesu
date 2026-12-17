@@ -29,7 +29,7 @@ var state: u8 = 0;
 fn alloc(ctx: *anyopaque, len: usize, ptr_align: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
     _ = ctx;
     _ = ret_addr;
-    const alignment = @as(usize, 1) << @intFromEnum(ptr_align);
+    const alignment = @as(usize, 1) << @backingInt(ptr_align);
     return sysAllocAligned(len, alignment);
 }
 

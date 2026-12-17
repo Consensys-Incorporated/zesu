@@ -96,7 +96,7 @@ SszStatelessInput                           (16-byte fixed region)
 
 ## Building for host OS
 
-The native build requires Zig ≥ 0.16.0 plus **libsecp256k1**, **libblst**, **libmcl**, and **OpenSSL**. Libraries are looked up under `/opt/homebrew` on macOS and `/usr/local` on Linux; override with `-Dcrypto-prefix=<dir>`.
+The native build requires Zig ≥ 0.17.1 plus **libsecp256k1**, **libblst**, **libmcl**, and **OpenSSL**. Libraries are looked up under `/opt/homebrew` on macOS and `/usr/local` on Linux; override with `-Dcrypto-prefix=<dir>`.
 
 ```sh
 # Install dependencies (macOS or Debian/Ubuntu)

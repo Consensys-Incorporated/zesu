@@ -548,7 +548,7 @@ pub fn Context(comptime DB: type) type {
 
         pub fn blobHash(self: @This(), number: usize) ?primitives.U256 {
             const tx = self.tx;
-            if (tx.txType() != @intFromEnum(TxEnv.TransactionType.Eip4844)) {
+            if (tx.txType() != @backingInt(TxEnv.TransactionType.Eip4844)) {
                 return null;
             }
             const blob_hashes = tx.blobVersionedHashes();

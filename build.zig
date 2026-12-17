@@ -121,7 +121,7 @@ fn buildModules(
     if (!use_extern) {
         accel_impl.addImport("zesu_allocator", zesu_allocator);
         // The native backends' system crypto headers, translated once and imported as
-        // `c_headers` (Zig 0.17 removed @cImport).
+        // `c_headers`.
         const c_headers = b.addTranslateC(.{
             .root_source_file = b.path("src/crypto/backends/c.h"),
             .target = target,
@@ -442,7 +442,7 @@ fn addRunStep(
     const cmd = bb.addRunArtifact(exe);
     cmd.step.dependOn(bb.getInstallStep());
     cmd.addArgs(fixed_args);
-    passthruArgs(bb, cmd);
+    cmd.addPassthruArgs();
     step.dependOn(&cmd.step);
 }
 
@@ -485,7 +485,7 @@ fn addZkevmBenchmarkSteps(b: *std.Build, runner: *std.Build.Step.Compile) void {
     cmd.step.dependOn(b.getInstallStep());
     cmd.step.dependOn(&download.step);
     cmd.addArgs(&.{ "--fixtures", b.fmt("{s}/blockchain_tests", .{dir}) });
-    passthruArgs(b, cmd);
+    cmd.addPassthruArgs();
     run.dependOn(&cmd.step);
 }
 
@@ -861,11 +861,4 @@ pub fn build(b: *std.Build) void {
         b.installArtifact(r2_exe);
         addRunStep(b, "r2-stateless", "Fetch and execute the latest R2 devnet batch", r2_exe, &.{});
     }
-}
-
-/// Forward `zig build <step> -- args`; Zig 0.17 moved this from `b.args` to `addPassthruArgs`.
-fn passthruArgs(b: *std.Build, cmd: *std.Build.Step.Run) void {
-    if (comptime @hasDecl(std.Build.Step.Run, "addPassthruArgs")) {
-        cmd.addPassthruArgs();
-    } else if (b.args) |args| cmd.addArgs(args);
 }

@@ -319,12 +319,12 @@ pub const SpecId = enum(u8) {
 
 /// Returns the SpecId for the given u8.
 pub fn specIdFromU8(spec_id: u8) ?SpecId {
-    return @enumFromInt(spec_id);
+    return @fromBackingInt(spec_id);
 }
 
 /// True if fork `other` is active under `self` (i.e. `self` >= `other`).
 pub fn isEnabledIn(self: SpecId, other: SpecId) bool {
-    return @intFromEnum(self) >= @intFromEnum(other);
+    return @backingInt(self) >= @backingInt(other);
 }
 
 /// String identifiers for hardforks.

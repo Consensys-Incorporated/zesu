@@ -78,7 +78,7 @@ Then re-run the Hive command.
 | `chain.zig` | In-memory chain: decodes RLP blocks, executes via zesu, verifies roots |
 | `fork_env.zig` | Reads `HIVE_*` env vars to build the fork schedule |
 | `rpc.zig` | Minimal HTTP/JSON-RPC server on `:8545` (`eth_blockNumber`, `eth_getBlockByNumber`) |
-| `Dockerfile` | Multi-stage build: Zig 0.16.0 + blst + mcl (shared lib) |
+| `Dockerfile` | Multi-stage build: Zig 0.17.1 + blst + mcl (shared lib) |
 | `Dockerfile.dockerignore` | Excludes `spec-tests/`, `zig-out/`, `.zig-cache/`, `.git/` from the build context |
 
 ## Known issues / notes

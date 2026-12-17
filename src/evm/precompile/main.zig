@@ -106,24 +106,24 @@ pub const PrecompileId = union(enum) {
             .Ripemd160 => hash.RIPEMD160,
             .Identity => identity.FUN,
             .ModExp => blk: {
-                const spec_i = @intFromEnum(spec);
-                if (spec_i < @intFromEnum(PrecompileSpecId.Berlin)) {
+                const spec_i = @backingInt(spec);
+                if (spec_i < @backingInt(PrecompileSpecId.Berlin)) {
                     break :blk modexp.BYZANTIUM;
-                } else if (spec_i < @intFromEnum(PrecompileSpecId.Osaka)) {
+                } else if (spec_i < @backingInt(PrecompileSpecId.Osaka)) {
                     break :blk modexp.BERLIN;
                 } else {
                     break :blk modexp.OSAKA;
                 }
             },
-            .Bn254Add => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Add => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_byzantium)
             else
                 Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul),
-            .Bn254Mul => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Mul => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_byzantium)
             else
                 Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul),
-            .Bn254Pairing => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Pairing => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_byzantium)
             else
                 Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul),
@@ -136,7 +136,7 @@ pub const PrecompileId = union(enum) {
             .Bls12Pairing => Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing),
             .Bls12MapFpToGp1 => Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1),
             .Bls12MapFp2ToGp2 => Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2),
-            .P256Verify => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Osaka))
+            .P256Verify => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Osaka))
                 Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify)
             else
                 Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify_osaka),

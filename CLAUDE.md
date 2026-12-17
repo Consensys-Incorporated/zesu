@@ -5,7 +5,7 @@ the guest ABI are in README.md; allocator design is in src/zkvm/FREELIST_ALLOC.m
 
 ## Build and test
 
-- Zig 0.16.0 (`minimum_zig_version` in build.zig.zon).
+- Zig 0.17.1 (`minimum_zig_version` in build.zig.zon).
 - `zig build test` runs unit tests (~4 min cold). `zig build rv64im-object`
   builds the guest object; build it when touching anything reachable from the guest.
 - Spec fixtures come from three independently versioned execution-specs release series

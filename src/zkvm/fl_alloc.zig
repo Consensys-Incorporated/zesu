@@ -49,7 +49,7 @@ fn sysAllocAligned(bytes: usize, alignment: usize) ?[*]u8 {
 fn alloc(ctx: *anyopaque, len: usize, ptr_align: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
     _ = ctx;
     _ = ret_addr;
-    const alignment = @as(usize, 1) << @intFromEnum(ptr_align);
+    const alignment = @as(usize, 1) << @backingInt(ptr_align);
     const class = sizeClass(len, alignment);
 
     if (class < num_classes) {
@@ -73,7 +73,7 @@ fn resize(ctx: *anyopaque, buf: []u8, buf_align: std.mem.Alignment, new_len: usi
     _ = ctx;
     _ = ret_addr;
     if (new_len > buf.len) return false;
-    const alignment = @as(usize, 1) << @intFromEnum(buf_align);
+    const alignment = @as(usize, 1) << @backingInt(buf_align);
     // Permit shrink only within the same size class: free() must recover the
     // original block under the new (smaller) buf.len.
     return sizeClass(new_len, alignment) == sizeClass(buf.len, alignment);
@@ -91,7 +91,7 @@ fn remap(ctx: *anyopaque, old_buf: []u8, buf_align: std.mem.Alignment, new_len: 
 fn free(ctx: *anyopaque, buf: []u8, buf_align: std.mem.Alignment, ret_addr: usize) void {
     _ = ctx;
     _ = ret_addr;
-    const alignment = @as(usize, 1) << @intFromEnum(buf_align);
+    const alignment = @as(usize, 1) << @backingInt(buf_align);
     const class = sizeClass(buf.len, alignment);
 
     if (class < num_classes) {
