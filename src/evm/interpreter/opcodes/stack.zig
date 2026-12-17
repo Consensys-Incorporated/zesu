@@ -106,22 +106,36 @@ pub fn makeSwapFn(comptime n: u8) InstructionFn {
     }.op;
 }
 
-/// DUPN (0xE6): Duplicate item at depth n from top (EIP-8024, Amsterdam+).
-/// Reads 1 immediate byte `imm`. Valid range: 0..=90 or 128..=255 (91..=127 → exceptional halt).
-/// Depth n = decode_single(imm) = (imm + 145) % 256, with 17 <= n <= 235.
-/// Gas: 3 (G_VERYLOW, charged by dispatch).
+/// EIP-8024 decode_single: the depth for a DUPN/SWAPN immediate, or null for the invalid
+/// immediates 91..=127. Valid immediates decode to 17..=235.
+pub inline fn decodeSingle(imm: u8) ?usize {
+    if (imm > 90 and imm < 128) return null;
+    return (@as(usize, imm) + 145) % 256;
+}
+
+pub const DepthPair = struct { n: usize, m: usize };
+
+/// EIP-8024 decode_pair: the two depths (n < m) for an EXCHANGE immediate, or null for
+/// the invalid immediates 82..=127.
+pub inline fn decodePair(imm: u8) ?DepthPair {
+    if (imm >= 82 and imm <= 127) return null;
+    const k: usize = @as(usize, imm) ^ 143;
+    const q = k >> 4;
+    const r = k & 0xF;
+    return if (q < r) .{ .n = q + 1, .m = r + 1 } else .{ .n = r + 1, .m = 29 - q };
+}
+
+/// DUPN (0xE6, EIP-8024, Amsterdam+): duplicates the item at depth decodeSingle(imm).
+/// Gas: 3 (G_VERYLOW, charged by dispatch). runDispatch inlines it on forks that have it.
 pub fn opDupN(ctx: *InstructionContext) void {
     const stack = &ctx.interpreter.stack;
     const imm = ctx.interpreter.bytecode.readImmediate();
     ctx.interpreter.bytecode.relativeJump(1);
-    // EIP-8024: immediates 91..=127 (0x5B..=0x7F) are invalid per decode_single.
-    if (imm > 90 and imm < 128) {
+    const n = decodeSingle(imm) orelse {
         ctx.interpreter.halt(.invalid_opcode);
         return;
-    }
-    const n: usize = (@as(usize, imm) + 145) % 256;
-    // Valid immediates decode to 17..=235, so `n <= 16` is only a defensive guard.
-    if (n <= 16 or !stack.hasItems(n)) {
+    };
+    if (!stack.hasItems(n)) {
         ctx.interpreter.halt(.stack_underflow);
         return;
     }
@@ -132,20 +146,17 @@ pub fn opDupN(ctx: *InstructionContext) void {
     stack.dupUnsafe(n);
 }
 
-/// SWAPN (0xE7): Swap top with item at 0-indexed depth n (EIP-8024, Amsterdam+).
-/// Reads 1 immediate byte `imm`. Valid range: 0..=90 or 128..=255 (91..=127 → exceptional halt).
-/// Depth n = decode_single(imm) = (imm + 145) % 256, with 17 <= n <= 235.
-/// Gas: 3 (G_VERYLOW, charged by dispatch).
+/// SWAPN (0xE7, EIP-8024, Amsterdam+): swaps the top with the item at 0-indexed depth
+/// decodeSingle(imm). Gas: 3 (G_VERYLOW, charged by dispatch). runDispatch inlines it on
+/// forks that have it.
 pub fn opSwapN(ctx: *InstructionContext) void {
     const stack = &ctx.interpreter.stack;
     const imm = ctx.interpreter.bytecode.readImmediate();
     ctx.interpreter.bytecode.relativeJump(1);
-    // EIP-8024: immediates 91..=127 (0x5B..=0x7F) are invalid per decode_single.
-    if (imm > 90 and imm < 128) {
+    const n = decodeSingle(imm) orelse {
         ctx.interpreter.halt(.invalid_opcode);
         return;
-    }
-    const n: usize = (@as(usize, imm) + 145) % 256;
+    };
     if (!stack.hasItems(n + 1)) {
         ctx.interpreter.halt(.stack_underflow);
         return;
@@ -153,38 +164,25 @@ pub fn opSwapN(ctx: *InstructionContext) void {
     stack.swapUnsafe(n);
 }
 
-/// EXCHANGE (0xE8): Swap two non-top stack items (EIP-8024, Amsterdam+).
-/// Immediate byte `x` decoded via EIP-8024 decode_pair:
-///   k = x ^ 143; q = k >> 4; r = k & 0xF
-///   if q < r: n = q+1, m = r+1
-///   else:     n = r+1, m = 29-q
-/// Valid range: 0..=81 or 128..=255 (82..=127 → exceptional failure).
-/// Swaps stack[top - n] and stack[top - m], needs m+1 items (n < m always).
-/// Gas: 3 (G_VERYLOW, charged by dispatch).
+/// EXCHANGE (0xE8, EIP-8024, Amsterdam+): swaps the items at depths n and m below the
+/// top, from decodePair(imm); needs m + 1 items. Gas: 3 (G_VERYLOW, charged by
+/// dispatch). runDispatch inlines it on forks that have it.
 pub fn opExchange(ctx: *InstructionContext) void {
     const stack = &ctx.interpreter.stack;
     const imm = ctx.interpreter.bytecode.readImmediate();
     ctx.interpreter.bytecode.relativeJump(1);
-    // Immediates 82..=127 (0x52..=0x7F) are invalid per EIP-8024.
-    if (imm >= 82 and imm <= 127) {
+    const d = decodePair(imm) orelse {
         ctx.interpreter.halt(.invalid_opcode);
         return;
-    }
-    // decode_pair: k = imm XOR 143, q = k >> 4, r = k & 0xF
-    const k: usize = @as(usize, imm) ^ 143;
-    const q: usize = k >> 4;
-    const r: usize = k & 0xF;
-    const n: usize = if (q < r) q + 1 else r + 1; // smaller depth (1..14)
-    const m: usize = if (q < r) r + 1 else 29 - q; // larger depth (n < m)
-    // Need m+1 items on stack.
-    if (!stack.hasItems(m + 1)) {
+    };
+    if (!stack.hasItems(d.m + 1)) {
         ctx.interpreter.halt(.stack_underflow);
         return;
     }
     const top_idx = stack.length - 1;
-    const tmp = stack.data[top_idx - n];
-    stack.data[top_idx - n] = stack.data[top_idx - m];
-    stack.data[top_idx - m] = tmp;
+    const tmp = stack.data[top_idx - d.n];
+    stack.data[top_idx - d.n] = stack.data[top_idx - d.m];
+    stack.data[top_idx - d.m] = tmp;
 }
 
 test {
