@@ -711,7 +711,7 @@ pub fn transitionWithContext(
     reward: i64,
 ) !TransitionResult {
     var instructions = handler_mod.Instructions.new(spec);
-    var precompiles = handler_mod.Precompiles.new(spec);
+    var precompiles = try handler_mod.Precompiles.new(spec);
 
     // EIP-2929: precompiles are always warm — set once per block, persists across commitTx/discardTx.
     ctx.journaled_state.inner.warm_addresses.setPrecompileBitset(precompiles.precompiles.precompile_bitset);

@@ -235,6 +235,11 @@ pub const Precompiles = struct {
         };
     }
 
+    pub fn deinit(self: *Precompiles) void {
+        self.inner.deinit();
+        self.addresses.deinit();
+    }
+
     /// Add a precompile to the collection
     pub fn add(self: *Precompiles, precompile: Precompile) !void {
         try self.inner.put(precompile.address, precompile);
@@ -266,98 +271,99 @@ pub const Precompiles = struct {
     }
 
     /// Get precompiles for a specific spec
-    pub fn forSpec(spec: PrecompileSpecId) Precompiles {
+    pub fn forSpec(spec: PrecompileSpecId) std.mem.Allocator.Error!Precompiles {
         var precompiles = Precompiles.new();
+        errdefer precompiles.deinit();
 
         switch (spec) {
             .Homestead => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
             },
             .Byzantium => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.BYZANTIUM) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_byzantium)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_byzantium)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_byzantium)) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.BYZANTIUM);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_byzantium));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_byzantium));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_byzantium));
             },
             .Istanbul => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.BYZANTIUM) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul)) catch {};
-                precompiles.add(blake2.FUN) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.BYZANTIUM);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul));
+                try precompiles.add(blake2.FUN);
             },
             .Berlin => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.BERLIN) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul)) catch {};
-                precompiles.add(blake2.FUN) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.BERLIN);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul));
+                try precompiles.add(blake2.FUN);
             },
             .Cancun => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.BERLIN) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul)) catch {};
-                precompiles.add(blake2.FUN) catch {};
-                precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation)) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.BERLIN);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul));
+                try precompiles.add(blake2.FUN);
+                try precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation));
             },
             .Prague => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.BERLIN) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul)) catch {};
-                precompiles.add(blake2.FUN) catch {};
-                precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation)) catch {};
-                precompiles.add(Precompile.new(.Bls12G1Add, u64ToAddress(0x0B), impls.bls12_g1_add)) catch {};
-                precompiles.add(Precompile.new(.Bls12G1Msm, u64ToAddress(0x0C), impls.bls12_g1_msm)) catch {};
-                precompiles.add(Precompile.new(.Bls12G2Add, u64ToAddress(0x0D), impls.bls12_g2_add)) catch {};
-                precompiles.add(Precompile.new(.Bls12G2Msm, u64ToAddress(0x0E), impls.bls12_g2_msm)) catch {};
-                precompiles.add(Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing)) catch {};
-                precompiles.add(Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1)) catch {};
-                precompiles.add(Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2)) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.BERLIN);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul));
+                try precompiles.add(blake2.FUN);
+                try precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation));
+                try precompiles.add(Precompile.new(.Bls12G1Add, u64ToAddress(0x0B), impls.bls12_g1_add));
+                try precompiles.add(Precompile.new(.Bls12G1Msm, u64ToAddress(0x0C), impls.bls12_g1_msm));
+                try precompiles.add(Precompile.new(.Bls12G2Add, u64ToAddress(0x0D), impls.bls12_g2_add));
+                try precompiles.add(Precompile.new(.Bls12G2Msm, u64ToAddress(0x0E), impls.bls12_g2_msm));
+                try precompiles.add(Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing));
+                try precompiles.add(Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1));
+                try precompiles.add(Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2));
             },
             .Osaka => {
-                precompiles.add(identity.FUN) catch {};
-                precompiles.add(hash.SHA256) catch {};
-                precompiles.add(hash.RIPEMD160) catch {};
-                precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover)) catch {};
-                precompiles.add(modexp.OSAKA) catch {};
-                precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul)) catch {};
-                precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul)) catch {};
-                precompiles.add(blake2.FUN) catch {};
-                precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation)) catch {};
-                precompiles.add(Precompile.new(.Bls12G1Add, u64ToAddress(0x0B), impls.bls12_g1_add)) catch {};
-                precompiles.add(Precompile.new(.Bls12G1Msm, u64ToAddress(0x0C), impls.bls12_g1_msm)) catch {};
-                precompiles.add(Precompile.new(.Bls12G2Add, u64ToAddress(0x0D), impls.bls12_g2_add)) catch {};
-                precompiles.add(Precompile.new(.Bls12G2Msm, u64ToAddress(0x0E), impls.bls12_g2_msm)) catch {};
-                precompiles.add(Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing)) catch {};
-                precompiles.add(Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1)) catch {};
-                precompiles.add(Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2)) catch {};
-                precompiles.add(Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify_osaka)) catch {};
+                try precompiles.add(identity.FUN);
+                try precompiles.add(hash.SHA256);
+                try precompiles.add(hash.RIPEMD160);
+                try precompiles.add(Precompile.new(.EcRec, u64ToAddress(1), impls.ecrecover));
+                try precompiles.add(modexp.OSAKA);
+                try precompiles.add(Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul));
+                try precompiles.add(Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul));
+                try precompiles.add(blake2.FUN);
+                try precompiles.add(Precompile.new(.KzgPointEvaluation, u64ToAddress(0x0A), impls.kzg_point_evaluation));
+                try precompiles.add(Precompile.new(.Bls12G1Add, u64ToAddress(0x0B), impls.bls12_g1_add));
+                try precompiles.add(Precompile.new(.Bls12G1Msm, u64ToAddress(0x0C), impls.bls12_g1_msm));
+                try precompiles.add(Precompile.new(.Bls12G2Add, u64ToAddress(0x0D), impls.bls12_g2_add));
+                try precompiles.add(Precompile.new(.Bls12G2Msm, u64ToAddress(0x0E), impls.bls12_g2_msm));
+                try precompiles.add(Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing));
+                try precompiles.add(Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1));
+                try precompiles.add(Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2));
+                try precompiles.add(Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify_osaka));
             },
         }
 
