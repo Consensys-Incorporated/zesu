@@ -650,23 +650,7 @@ pub fn transition(
     reward: i64,
 ) !TransitionResult {
     const db = try buildDb(pre_alloc_in, env.block_hashes);
-    return transitionWithDb(arena, db, pre_alloc_in, env, txs, spec, chain_id, reward);
-}
-
-/// Runs the transition over any database type, building the EVM context internally and
-/// freeing its journal and database before returning; the result is arena-owned. Use
-/// transitionWithContext to keep the context (e.g. ctx.getDb()) after execution.
-pub fn transitionWithDb(
-    arena: std.mem.Allocator,
-    db: anytype,
-    pre_alloc_in: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount),
-    env: input.Env,
-    txs: []input.TxInput,
-    spec: primitives.SpecId,
-    chain_id: u64,
-    reward: i64,
-) !TransitionResult {
-    return transitionOnDb(arena, db, pre_alloc_in, env, txs, spec, chain_id, SystemContracts.forChainId(chain_id), reward);
+    return transitionWithDb(arena, db, pre_alloc_in, env, txs, spec, chain_id, SystemContracts.forChainId(chain_id), reward);
 }
 
 /// A state test, as the reference t8n's run_state_test: the transactions applied to the
@@ -681,10 +665,14 @@ pub fn transitionStateTest(
     chain_id: u64,
 ) !TransitionResult {
     const db = try buildDb(pre_alloc_in, env.block_hashes);
-    return transitionOnDb(arena, db, pre_alloc_in, env, txs, spec, chain_id, null, -1);
+    return transitionWithDb(arena, db, pre_alloc_in, env, txs, spec, chain_id, null, -1);
 }
 
-fn transitionOnDb(
+/// Runs the transition over any database type, building the EVM context internally and
+/// freeing its journal and database before returning; the result is arena-owned. Use
+/// transitionWithContext to keep the context (e.g. ctx.getDb()) after execution. A null
+/// `contracts` runs no system operations (a state test).
+pub fn transitionWithDb(
     arena: std.mem.Allocator,
     db: anytype,
     pre_alloc_in: std.AutoHashMapUnmanaged(input.Address, input.AllocAccount),
