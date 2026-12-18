@@ -170,7 +170,7 @@ pub const JournalEntry = union(enum) {
                     if (data.old_value == 0) {
                         _ = ts.remove(.{ data.address, data.key });
                     } else {
-                        ts.put(.{ data.address, data.key }, data.old_value) catch {};
+                        ts.put(.{ data.address, data.key }, data.old_value) catch @panic("out of memory");
                     }
                 }
             },
@@ -548,7 +548,7 @@ pub const JournalInner = struct {
     /// Mark account as touched.
     fn touchAccount(journal: *std.ArrayList(JournalEntry), address: primitives.Address, account: *state.Account) void {
         if (!account.isTouched()) {
-            journal.append(alloc_mod.get(), JournalEntryFactory.accountTouched(address)) catch {};
+            journal.append(alloc_mod.get(), JournalEntryFactory.accountTouched(address)) catch @panic("out of memory");
             account.markTouch();
         }
     }
@@ -565,7 +565,7 @@ pub const JournalInner = struct {
 
         // Capture the pre-change code so a revert restores it (EIP-7702 clear/re-delegation
         // reverts must put back the original delegation, not empty the account).
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.codeChanged(address, account.info.code, account.info.code_hash)) catch {};
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.codeChanged(address, account.info.code, account.info.code_hash)) catch @panic("out of memory");
 
         account.info.code_hash = hash;
         account.info.code = code;
@@ -588,11 +588,11 @@ pub const JournalInner = struct {
     /// Journals the caller's upfront fee deduction (and nonce bump); the caller mutates
     /// the account itself.
     pub fn callerAccountingJournalEntry(self: *JournalInner, address: primitives.Address, old_balance: primitives.U256, bump_nonce: bool) void {
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.balanceChanged(address, old_balance)) catch {};
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.accountTouched(address)) catch {};
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.balanceChanged(address, old_balance)) catch @panic("out of memory");
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.accountTouched(address)) catch @panic("out of memory");
 
         if (bump_nonce) {
-            self.journal.append(alloc_mod.get(), JournalEntryFactory.nonceChanged(address)) catch {};
+            self.journal.append(alloc_mod.get(), JournalEntryFactory.nonceChanged(address)) catch @panic("out of memory");
         }
     }
 
@@ -604,7 +604,7 @@ pub const JournalInner = struct {
 
     /// Journals a nonce increment; the caller performs the increment itself.
     pub fn nonceBumpJournalEntry(self: *JournalInner, address: primitives.Address) void {
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.nonceChanged(address)) catch {};
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.nonceChanged(address)) catch @panic("out of memory");
     }
 
     /// Moves `balance` between two loaded accounts; returns OutOfFunds if the sender is short.
@@ -638,7 +638,7 @@ pub const JournalInner = struct {
         to_balance.* = to_balance_incr;
 
         // add journal entry
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.balanceTransfer(from, to, balance)) catch {};
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.balanceTransfer(from, to, balance)) catch @panic("out of memory");
 
         return null;
     }
@@ -674,7 +674,7 @@ pub const JournalInner = struct {
         const is_created_globally = target_acc.markCreatedLocally();
 
         // Reverting this entry also resets the nonce.
-        last_journal.append(alloc_mod.get(), JournalEntryFactory.accountCreated(target_address, is_created_globally)) catch {};
+        last_journal.append(alloc_mod.get(), JournalEntryFactory.accountCreated(target_address, is_created_globally)) catch @panic("out of memory");
         target_acc.info.code = null;
         // EIP-161: new contracts start at nonce 1.
         if (primitives.isEnabledIn(spec_id, .spurious_dragon)) {
@@ -697,7 +697,7 @@ pub const JournalInner = struct {
         };
         self.evm_state.getPtr(caller).?.info.balance = new_caller_balance;
 
-        last_journal.append(alloc_mod.get(), JournalEntryFactory.balanceTransfer(caller, target_address, balance)) catch {};
+        last_journal.append(alloc_mod.get(), JournalEntryFactory.balanceTransfer(caller, target_address, balance)) catch @panic("out of memory");
 
         return checkpoint;
     }
@@ -795,7 +795,7 @@ pub const JournalInner = struct {
     /// EIP-7708: register an account for the deferred burn check in `emitBurnLogs()`.
     /// Currently has no callers: EIP-8246 removed the SELFDESTRUCT burn.
     fn addPendingBurn(self: *JournalInner, addr: primitives.Address, amount: primitives.U256) void {
-        self.pending_burns.append(alloc_mod.get(), .{ .address = addr, .amount = amount }) catch {};
+        self.pending_burns.append(alloc_mod.get(), .{ .address = addr, .amount = amount }) catch @panic("out of memory");
     }
 
     /// EIP-7708 finalization: emit a Burn log, in ascending address order, for each pending
@@ -881,7 +881,7 @@ pub const JournalInner = struct {
         };
 
         if (journal_entry) |entry| {
-            self.journal.append(alloc_mod.get(), entry) catch {};
+            self.journal.append(alloc_mod.get(), entry) catch @panic("out of memory");
         }
 
         // EIP-7708 (Amsterdam+): log a Transfer for ETH moved to a different beneficiary.
@@ -984,7 +984,7 @@ pub const JournalInner = struct {
             // block; warm re-accesses hit the branch above and are already in the set.
             // (Same-tx create+selfdestruct ephemerals reach this via setupCreateCore's
             // loadAccount, matching the reference — they are dropped later at BAL assembly.)
-            if (primitives.isEnabledIn(self.spec, .amsterdam)) self.bal_account_reads.put(address, {}) catch {};
+            if (primitives.isEnabledIn(self.spec, .amsterdam)) self.bal_account_reads.put(address, {}) catch @panic("out of memory");
             const acct_is_cold = self.warm_addresses.isCold(address);
             if (acct_is_cold and skip_cold_load) {
                 return JournalLoadError.ColdLoadSkipped;
@@ -1010,7 +1010,7 @@ pub const JournalInner = struct {
 
         // Journal cold account load
         if (is_cold) {
-            self.journal.append(alloc_mod.get(), JournalEntryFactory.accountWarmed(address)) catch {};
+            self.journal.append(alloc_mod.get(), JournalEntryFactory.accountWarmed(address)) catch @panic("out of memory");
         }
 
         // Load code if requested and not yet loaded
@@ -1074,7 +1074,7 @@ pub const JournalInner = struct {
             }
             _ = slot.markWarmWithTransactionId(self.transaction_id);
             if (is_cold) {
-                self.journal.append(alloc_mod.get(), JournalEntryFactory.storageWarmed(address, key)) catch {};
+                self.journal.append(alloc_mod.get(), JournalEntryFactory.storageWarmed(address, key)) catch @panic("out of memory");
             }
             return StateLoad(primitives.StorageValue).new(slot.present_value, is_cold);
         } else {
@@ -1091,7 +1091,7 @@ pub const JournalInner = struct {
             gop.value_ptr.* = state.EvmStorageSlot.new(value, self.transaction_id);
             const is_cold = !self.warm_addresses.isStorageWarm(address, key);
             if (is_cold) {
-                self.journal.append(alloc_mod.get(), JournalEntryFactory.storageWarmed(address, key)) catch {};
+                self.journal.append(alloc_mod.get(), JournalEntryFactory.storageWarmed(address, key)) catch @panic("out of memory");
             }
             return StateLoad(primitives.StorageValue).new(value, is_cold);
         }
@@ -1114,7 +1114,7 @@ pub const JournalInner = struct {
             }, present.is_cold);
         }
 
-        self.journal.append(alloc_mod.get(), JournalEntryFactory.storageChanged(address, key, present.data, slot.was_written)) catch {};
+        self.journal.append(alloc_mod.get(), JournalEntryFactory.storageChanged(address, key, present.data, slot.was_written)) catch @panic("out of memory");
         slot.present_value = new_value;
         slot.was_written = true;
         return StateLoad(SStoreResult).new(SStoreResult{
@@ -1137,21 +1137,21 @@ pub const JournalInner = struct {
         if (new_value == 0) {
             // Remove entry from transient storage; journal only if there was a previous value.
             if (self.transient_storage.fetchRemove(.{ address, key })) |kv| {
-                self.journal.append(alloc_mod.get(), JournalEntryFactory.transientStorageChanged(address, key, kv.value)) catch {};
+                self.journal.append(alloc_mod.get(), JournalEntryFactory.transientStorageChanged(address, key, kv.value)) catch @panic("out of memory");
             }
         } else {
-            const gop = self.transient_storage.getOrPut(.{ address, key }) catch return;
+            const gop = self.transient_storage.getOrPut(.{ address, key }) catch @panic("out of memory");
             const previous_value: primitives.StorageValue = if (gop.found_existing) gop.value_ptr.* else 0;
             gop.value_ptr.* = new_value;
             if (previous_value != new_value) {
-                self.journal.append(alloc_mod.get(), JournalEntryFactory.transientStorageChanged(address, key, previous_value)) catch {};
+                self.journal.append(alloc_mod.get(), JournalEntryFactory.transientStorageChanged(address, key, previous_value)) catch @panic("out of memory");
             }
         }
     }
 
     /// Pushes log into subroutine.
     pub fn addLog(self: *JournalInner, log_entry: primitives.Log) void {
-        self.logs.append(alloc_mod.get(), log_entry) catch {};
+        self.logs.append(alloc_mod.get(), log_entry) catch @panic("out of memory");
     }
 };
 

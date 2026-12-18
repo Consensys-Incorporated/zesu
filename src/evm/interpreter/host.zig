@@ -653,7 +653,7 @@ pub const Host = struct {
                     &[_]u8{};
                 var rd_buf: std.ArrayList(u8) = .empty;
                 defer rd_buf.deinit(alloc_mod.get());
-                rd_buf.appendSlice(alloc_mod.get(), rd) catch {};
+                rd_buf.appendSlice(alloc_mod.get(), rd) catch @panic("out of memory");
                 var call_result = self.finalizeCall(s.checkpoint, sub_interp.result, inputs.gas_limit, sub_interp.gas.remaining, sub_interp.gas.refunded, rd_buf.items);
                 const sub_reservoir = sub_interp.gas.reservoir;
                 if (call_result.success) {
@@ -703,7 +703,7 @@ pub const Host = struct {
                     &[_]u8{};
                 var rd_buf: std.ArrayList(u8) = .empty;
                 defer rd_buf.deinit(alloc_mod.get());
-                rd_buf.appendSlice(alloc_mod.get(), rd) catch {};
+                rd_buf.appendSlice(alloc_mod.get(), rd) catch @panic("out of memory");
                 const sub_reservoir = sub_interp.gas.reservoir;
                 var create_result = self.finalizeCreate(s.checkpoint, s.new_addr, sub_interp.result, sub_interp.gas.remaining, sub_interp.gas.refunded, rd_buf.items, spec_id, true, sub_reservoir);
                 if (!create_result.success) {

@@ -278,9 +278,9 @@ pub const Memory = struct {
     }
 
     /// Grow memory to at least `new_size` bytes (rounded up to a word, zero-filled),
-    /// charging the expansion cost against `gas`. Returns false if gas runs out, the
-    /// rounding overflows, or the resize fails; gas already spent is not returned, which
-    /// is moot since the caller halts with all gas consumed.
+    /// charging the expansion cost against `gas`. Returns false if gas runs out or the
+    /// rounding overflows; gas already spent is not returned, which is moot since the
+    /// caller halts with all gas consumed.
     pub fn expandWithGas(self: *Memory, gas: *Gas, new_size: usize) bool {
         if (new_size == 0 or new_size <= self.buffer.items.len) return true;
 
@@ -291,7 +291,7 @@ pub const Memory = struct {
         const new_words = std.math.divCeil(usize, new_size, 32) catch return false;
         const aligned_size = std.math.mul(usize, new_words, 32) catch return false;
         const old_size = self.buffer.items.len;
-        self.buffer.resize(alloc_mod.get(), aligned_size) catch return false;
+        self.buffer.resize(alloc_mod.get(), aligned_size) catch @panic("out of memory");
         @memset(self.buffer.items[old_size..aligned_size], 0);
         return true;
     }

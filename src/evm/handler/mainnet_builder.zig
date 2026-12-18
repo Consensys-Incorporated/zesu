@@ -182,9 +182,9 @@ pub const MainnetHandler = struct {
                 var delegation_set_for = std.AutoHashMap(primitives.Address, void).init(alloc_mod.get());
                 defer delegation_set_for.deinit();
                 if (is_amsterdam) {
-                    written.put(tx.caller, {}) catch {};
+                    written.put(tx.caller, {}) catch @panic("out of memory");
                     if (tx.value > 0) {
-                        if (tx.kind == .Call) written.put(tx.kind.Call, {}) catch {};
+                        if (tx.kind == .Call) written.put(tx.kind.Call, {}) catch @panic("out of memory");
                     }
                 }
                 // EIP-2780 devnet-7: set_delegation charges from the top-frame gas as it processes
@@ -283,11 +283,9 @@ pub const MainnetHandler = struct {
                                         // status. Recorded on the FIRST encounter (before any same-tx auth
                                         // modifies its code) regardless of whether that auth clears or sets,
                                         // so a clear-then-set sequence still sees the pre-tx delegation.
-                                        const gop_pd = authority_pre_delegated.getOrPut(authority_addr) catch null;
-                                        const delegated_before_tx = if (gop_pd) |g| blk: {
-                                            if (!g.found_existing) g.value_ptr.* = authority_had_delegation;
-                                            break :blk g.value_ptr.*;
-                                        } else authority_had_delegation;
+                                        const gop_pd = authority_pre_delegated.getOrPut(authority_addr) catch @panic("out of memory");
+                                        if (!gop_pd.found_existing) gop_pd.value_ptr.* = authority_had_delegation;
+                                        const delegated_before_tx = gop_pd.value_ptr.*;
                                         var charge_auth_base = false;
                                         if (!auth_address_is_zero) {
                                             charge_auth_base = !delegated_before_tx and !delegation_set_for.contains(authority_addr);
@@ -307,8 +305,8 @@ pub const MainnetHandler = struct {
                                         // Commit this auth's charge and bookkeeping.
                                         initial_gas.auth_regular_charge += this_regular;
                                         initial_gas.auth_state_charge += this_state;
-                                        if (charge_account_write) written.put(authority_addr, {}) catch {};
-                                        if (!auth_address_is_zero) delegation_set_for.put(authority_addr, {}) catch {};
+                                        if (charge_account_write) written.put(authority_addr, {}) catch @panic("out of memory");
+                                        if (!auth_address_is_zero) delegation_set_for.put(authority_addr, {}) catch @panic("out of memory");
                                     } else {
                                         // Pre-Amsterdam (Prague EIP-7702): the intrinsic charges
                                         // PER_EMPTY_ACCOUNT_COST (25,000) per auth; refund half (12,500)
@@ -986,7 +984,7 @@ fn executeIterative(
                 // points into the same buffer). Detect self-copy and skip it.
                 if (rd_raw.len == 0 or rd_raw.ptr != return_data_buf.items.ptr) {
                     return_data_buf.clearRetainingCapacity();
-                    return_data_buf.appendSlice(alloc_mod.get(), rd_raw) catch {};
+                    return_data_buf.appendSlice(alloc_mod.get(), rd_raw) catch @panic("out of memory");
                 } else {
                     return_data_buf.items.len = rd_raw.len;
                 }
@@ -1025,7 +1023,7 @@ fn executeIterative(
                 &[_]u8{};
             if (rd_raw.len == 0 or rd_raw.ptr != return_data_buf.items.ptr) {
                 return_data_buf.clearRetainingCapacity();
-                return_data_buf.appendSlice(alloc_mod.get(), rd_raw) catch {};
+                return_data_buf.appendSlice(alloc_mod.get(), rd_raw) catch @panic("out of memory");
             } else {
                 return_data_buf.items.len = rd_raw.len;
             }

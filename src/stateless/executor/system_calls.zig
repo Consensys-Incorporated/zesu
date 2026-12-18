@@ -113,7 +113,7 @@ fn runSystemCallImpl(
     var data_list: ?std.ArrayList(u8) = null;
     if (calldata.len > 0) {
         var dl = std.ArrayList(u8).empty;
-        dl.appendSlice(alloc_mod.get(), calldata) catch return if (checked) &.{} else {};
+        dl.appendSlice(alloc_mod.get(), calldata) catch @panic("out of memory");
         data_list = dl;
     }
 
