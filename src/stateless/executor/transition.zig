@@ -1151,6 +1151,7 @@ pub fn transitionWithContext(
             ctx.tx.authorization_list = null;
             return err;
         };
+        defer exec_result.deinit();
 
         if (ctx.tx.data) |*d| d.deinit(alloc_mod.get());
         ctx.tx.data = null;
@@ -1164,7 +1165,6 @@ pub fn transitionWithContext(
         // now rather than spend proving cycles on transactions whose results will
         // be discarded anyway.
         if (ctx.ctx_error != context_mod.ContextError.ok) {
-            exec_result.deinit();
             return error.InvalidWitness;
         }
 
@@ -1231,8 +1231,6 @@ pub fn transitionWithContext(
             else
                 null,
         });
-
-        exec_result.deinit();
 
         if (tracker) |*t| {
             t.checkUserTxTouchedSystemAddress(ctx);
