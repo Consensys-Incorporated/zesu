@@ -189,16 +189,16 @@ pub const TxEnv = struct {
     /// Returns error in case some fields were not set correctly.
     pub fn deriveTxType(self: *TxEnv) !void {
         if (self.access_list.len() > 0) {
-            self.tx_type = @intFromEnum(TransactionType.Eip2930);
+            self.tx_type = @backingInt(TransactionType.Eip2930);
         }
 
         if (self.gas_priority_fee != null) {
-            self.tx_type = @intFromEnum(TransactionType.Eip1559);
+            self.tx_type = @backingInt(TransactionType.Eip1559);
         }
 
         if (self.blob_hashes.items.len > 0 or self.max_fee_per_blob_gas > 0) {
             if (self.kind == .Call) {
-                self.tx_type = @intFromEnum(TransactionType.Eip4844);
+                self.tx_type = @backingInt(TransactionType.Eip4844);
                 return;
             } else {
                 return error.MissingTargetForEip4844;
@@ -207,7 +207,7 @@ pub const TxEnv = struct {
 
         if (self.authorization_list.items.len > 0) {
             if (self.kind == .Call) {
-                self.tx_type = @intFromEnum(TransactionType.Eip7702);
+                self.tx_type = @backingInt(TransactionType.Eip7702);
                 return;
             } else {
                 return error.MissingTargetForEip7702;
@@ -298,7 +298,7 @@ pub const TxEnv = struct {
 
     /// Calculate effective gas price based on base fee
     pub fn effectiveGasPrice(self: TxEnv, base_fee: u128) u128 {
-        return switch (@as(TransactionType, @enumFromInt(self.tx_type))) {
+        return switch (@as(TransactionType, @fromBackingInt(self.tx_type))) {
             .Legacy, .Eip2930 => self.gas_price,
             .Eip1559, .Eip4844, .Eip7702 => {
                 const priority_fee = self.gas_priority_fee orelse 0;

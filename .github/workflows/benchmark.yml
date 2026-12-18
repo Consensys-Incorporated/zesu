@@ -83,6 +83,8 @@ env:
   # Runners the tier sample is split across: ~6-7 blocks each keeps a shard
   # near the time of its slowest block. Raise it with TIER_PER_FILE.
   TIER_SHARDS: "18"
+  # Compiler for both the merge-base and the head build; part of the merge-base cache keys.
+  ZIG_VERSION: "0.17.1"
 
 jobs:
   trigger:
@@ -322,7 +324,7 @@ jobs:
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406 # v2.2.1
         with:
-          version: '0.16.0'
+          version: ${{ env.ZIG_VERSION }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -389,7 +391,7 @@ jobs:
           # ELFs for the same base sha and must never share a cache entry.
           key: >-
             benchelf-${{ matrix.key }}-${{ needs.prepare.outputs.base }}-${{ needs.prepare.outputs.zisk }}-${{
-            needs.prepare.outputs.zkvm }}-${{ runner.os }}
+            needs.prepare.outputs.zkvm }}-${{ runner.os }}-zig${{ env.ZIG_VERSION }}
 
       # zesu-zkvm builds zesu itself, as CI does, through addGuestObject; a
       # merge-base or zesu-zkvm pin that predates it needs a rebase.
@@ -619,8 +621,8 @@ jobs:
           path: base.csv
           key: >-
             benchres-${{ matrix.key }}-${{ matrix.shard }}-${{ needs.prepare.outputs.base }}-${{
-            needs.prepare.outputs.zisk }}-${{ needs.prepare.outputs.zkvm }}-${{ runner.os }}-${{
-            env.SE_REF }}-${{ env.CORPUS_START }}-${{ needs.prepare.outputs.blocks }}-${{
+            needs.prepare.outputs.zisk }}-${{ needs.prepare.outputs.zkvm }}-${{ runner.os }}-zig${{
+            env.ZIG_VERSION }}-${{ env.SE_REF }}-${{ env.CORPUS_START }}-${{ needs.prepare.outputs.blocks }}-${{
             env.TIER_RELEASE }}-${{ env.TIER_DIR }}-${{ env.TIER_PER_FILE }}-${{
             needs.prepare.outputs.sampler }}-${{ env.TIER_SHARDS }}
 

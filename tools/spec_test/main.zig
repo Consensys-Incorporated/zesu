@@ -174,7 +174,7 @@ pub fn main(init: std.process.Init) !void {
                     }
                 },
                 .signal => |sig| {
-                    if (!quiet) std.debug.print("CRASH(sig:{})  {s}\n", .{ @intFromEnum(sig), rel_path });
+                    if (!quiet) std.debug.print("CRASH(sig:{})  {s}\n", .{ @backingInt(sig), rel_path });
                     stats.skipped += 1;
                 },
                 else => {
