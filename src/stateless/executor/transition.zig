@@ -1151,6 +1151,7 @@ pub fn transitionWithContext(
             ctx.tx.authorization_list = null;
             return err;
         };
+        defer exec_result.deinit();
 
         if (ctx.tx.data) |*d| d.deinit(alloc_mod.get());
         ctx.tx.data = null;
@@ -1164,7 +1165,6 @@ pub fn transitionWithContext(
         // now rather than spend proving cycles on transactions whose results will
         // be discarded anyway.
         if (ctx.ctx_error != context_mod.ContextError.ok) {
-            exec_result.deinit();
             return error.InvalidWitness;
         }
 
@@ -1177,7 +1177,7 @@ pub fn transitionWithContext(
         const egp = effectiveGasPrice(tx, env.base_fee orelse 0);
 
         const contract_addr: ?input.Address = if (tx.to == null and status == 1)
-            tx_signing.createAddress(arena, sender, tx.nonce orelse 0) catch null
+            try tx_signing.createAddress(arena, sender, tx.nonce orelse 0)
         else
             null;
 
@@ -1232,8 +1232,6 @@ pub fn transitionWithContext(
                 null,
         });
 
-        exec_result.deinit();
-
         if (tracker) |*t| {
             t.checkUserTxTouchedSystemAddress(ctx);
             t.detectAndRecord(tx_idx + 1, ctx, ctx.journaled_state.inner.transaction_id - 1);
@@ -1241,11 +1239,11 @@ pub fn transitionWithContext(
 
         // Pre-Byzantium (EIP-658 not yet active): compute per-tx intermediate state root.
         if (!primitives.isEnabledIn(spec, .byzantium)) {
-            const per_tx_alloc = extractPostState(arena, pre_alloc_in, ctx, spec) catch null;
-            if (per_tx_alloc) |pa| {
-                const sr = output_mod.computeStateRoot(arena, pa, &.{}) catch null;
-                receipts.items[receipts.items.len - 1].state_root = sr;
-            }
+            const per_tx_alloc = try extractPostState(arena, pre_alloc_in, ctx, spec);
+            receipts.items[receipts.items.len - 1].state_root = output_mod.computeStateRoot(arena, per_tx_alloc, &.{}) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => null,
+            };
         }
 
         try accepted_txs.append(arena, tx.*);

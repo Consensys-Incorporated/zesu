@@ -125,6 +125,92 @@ test "a block whose accounts are all provable is not marked invalid" {
     try std.testing.expectEqual(context_mod.ContextError.ok, ctx.ctx_error);
 }
 
+// A witness holding only the funded sender: every other address is proven absent.
+const FundedSenderDb = struct {
+    pub fn basic(_: *@This(), address: input.Address) !?state_mod.AccountInfo {
+        if (!std.mem.eql(u8, &address, &TEST_SENDER)) return null;
+        var info = state_mod.AccountInfo.default();
+        info.balance = 1_000_000_000_000;
+        return info;
+    }
+
+    pub fn codeByHash(_: *@This(), _: primitives.Hash) !bytecode_mod.Bytecode {
+        return bytecode_mod.Bytecode.newLegacy(&.{});
+    }
+
+    pub fn storage(_: *@This(), _: primitives.Address, _: primitives.StorageKey) !primitives.StorageValue {
+        return 0;
+    }
+
+    pub fn blockHash(_: *@This(), _: u64) !primitives.Hash {
+        return @splat(0);
+    }
+};
+
+fn runHomesteadCreate(arena: std.mem.Allocator, ctx: *context_mod.Context(FundedSenderDb)) !TransitionResult {
+    const env: input.Env = .{ .coinbase = TEST_COINBASE, .gas_limit = 30_000_000 };
+    var txs = [_]input.TxInput{.{
+        .from = TEST_SENDER,
+        .to = null,
+        .nonce = 0,
+        .gas = 200_000,
+        .gas_price = 1,
+        .data = &[_]u8{ 0x60, 0x00, 0x60, 0x00, 0xf3 }, // RETURN empty
+    }};
+    ctx.block = transition_mod.buildBlockEnv(env, primitives.SpecId.homestead);
+    return transitionWithContext(arena, ctx, .{}, env, &txs, primitives.SpecId.homestead, 1, null, 0);
+}
+
+// Fails only the allocation at `fail_index`; the ones after it succeed, as when one large
+// request overruns a bump heap that still fits smaller ones. A swallowed failure then lets
+// the block complete instead of failing it.
+const FailOnceAllocator = struct {
+    backing: std.mem.Allocator,
+    fail_index: usize,
+    index: usize = 0,
+    failed: bool = false,
+
+    fn allocator(self: *FailOnceAllocator) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{
+            .alloc = alloc,
+            .resize = std.mem.Allocator.noResize,
+            .remap = std.mem.Allocator.noRemap,
+            .free = std.mem.Allocator.noFree,
+        } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *FailOnceAllocator = @ptrCast(@alignCast(ctx));
+        defer self.index += 1;
+        if (self.index == self.fail_index) {
+            self.failed = true;
+            return null;
+        }
+        return self.backing.rawAlloc(len, alignment, ret_addr);
+    }
+};
+
+test "a block fails with OutOfMemory at every allocation that runs out" {
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        var failing: FailOnceAllocator = .{ .backing = arena_state.allocator(), .fail_index = fail_index };
+        var ctx = context_mod.Context(FundedSenderDb).new(.{}, primitives.SpecId.homestead);
+
+        const result = runHomesteadCreate(failing.allocator(), &ctx);
+        if (failing.failed) {
+            try std.testing.expectError(error.OutOfMemory, result);
+            continue;
+        }
+        // Pre-Byzantium receipts carry the created address and the intermediate state root.
+        const receipt = (try result).receipts[0];
+        try std.testing.expect(receipt.contract_address != null);
+        try std.testing.expect(receipt.state_root != null);
+        break;
+    }
+}
+
 // The stub DB cannot prove the system contracts, so the pre- and post-block system
 // calls (EIP-2935, EIP-7002, EIP-7251) find their target unprovable.
 test "a system contract absent from the witness marks the block invalid" {

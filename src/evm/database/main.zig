@@ -237,13 +237,13 @@ pub const InMemoryDB = struct {
             const address = entry.key_ptr.*;
             const account = entry.value_ptr.*;
 
-            self.accounts.put(address, account.info) catch return;
+            self.accounts.put(address, account.info) catch @panic("out of memory");
 
             var storage_iterator = account.storage.iterator();
             while (storage_iterator.next()) |storage_entry| {
                 const key = storage_entry.key_ptr.*;
                 const slot = storage_entry.value_ptr.*;
-                self.putStorage(address, key, slot.presentValue()) catch return;
+                self.putStorage(address, key, slot.presentValue()) catch @panic("out of memory");
             }
         }
     }
