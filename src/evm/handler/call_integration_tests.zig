@@ -87,7 +87,7 @@ test "SSTORE EIP-2200: fails when gas_remaining <= 2300 (Istanbul+)" {
     try insertContract(&db, CALLEE, &sstore_code);
 
     var ctx = context.DefaultContext.new(db, .istanbul);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(CALLEE);
@@ -118,7 +118,7 @@ test "SSTORE EIP-2200: succeeds with sufficient gas" {
     try insertContract(&db, CALLEE, &sstore_code);
 
     var ctx = context.DefaultContext.new(db, .istanbul);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(CALLEE);
@@ -155,7 +155,7 @@ test "gas refund propagation: SSTORE clear in sub-call surfaces in CallResult" {
     try insertContract(&db, CALLEE, &clear_code);
 
     var ctx = context.DefaultContext.new(db, .berlin);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(CALLEE);
@@ -196,7 +196,7 @@ test "full tx: plain ETH transfer to EOA succeeds and uses exactly 21000 gas" {
     try insertEoa(&db, CALLEE, 0, 0);
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     ctx.tx.caller = CALLER;

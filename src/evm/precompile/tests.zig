@@ -4,6 +4,7 @@ const main = @import("main.zig");
 const identity = @import("identity.zig");
 const hash = @import("hash.zig");
 const modexp = @import("modexp.zig");
+const alloc_mod = @import("zesu_allocator");
 
 test "Identity precompile - basic functionality" {
     const input = "Hello, World!";
@@ -2038,4 +2039,18 @@ test "ModExp matches square-and-multiply on random operands of every size and pa
     m7[31] = 7;
     try testing.expect(accel.modexp(&[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 14 }, &[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 5 }, &m7, &out));
     try testing.expectEqualSlices(u8, &(@as([32]u8, @splat(0))), &out);
+}
+
+fn buildPrecompileTable(allocator: std.mem.Allocator, spec: main.PrecompileSpecId) !void {
+    const previous = alloc_mod.get();
+    alloc_mod.set(allocator);
+    defer alloc_mod.set(previous);
+    var precompiles = try main.Precompiles.forSpec(spec);
+    precompiles.deinit();
+}
+
+test "Precompiles.forSpec fails on every allocation failure" {
+    for (std.enums.values(main.PrecompileSpecId)) |spec| {
+        try testing.checkAllAllocationFailures(testing.allocator, buildPrecompileTable, .{spec});
+    }
 }

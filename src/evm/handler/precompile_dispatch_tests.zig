@@ -53,7 +53,7 @@ test "precompile dispatch: IDENTITY returns input unchanged" {
     try insertCaller(&db, CALLER, 1_000_000, 0);
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(IDENTITY_ADDR);
@@ -85,7 +85,7 @@ test "precompile dispatch: IDENTITY with no data returns empty" {
     try insertCaller(&db, CALLER, 1_000_000, 0);
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(IDENTITY_ADDR);
@@ -115,7 +115,7 @@ test "precompile dispatch: out-of-gas fails and consumes all gas" {
     try insertCaller(&db, CALLER, 1_000_000, 0);
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(IDENTITY_ADDR);
@@ -146,7 +146,7 @@ test "precompile dispatch: null precompiles falls back to interpreter (no precom
     try insertCaller(&db, CALLER, 1_000_000, 0);
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
     _ = try ctx.journaled_state.loadAccount(CALLER);
     _ = try ctx.journaled_state.loadAccount(IDENTITY_ADDR);
@@ -192,7 +192,7 @@ test "executeFrame: CREATE tx with STOP init code deploys successfully" {
     });
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     const gwei: u128 = 1_000_000_000;
@@ -233,7 +233,7 @@ test "executeFrame: CREATE tx with REVERT init code fails gracefully" {
     });
 
     var ctx = context.DefaultContext.new(db, .prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     const gwei: u128 = 1_000_000_000;

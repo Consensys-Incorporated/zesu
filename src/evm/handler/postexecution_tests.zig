@@ -85,7 +85,7 @@ test "postExecution: caller reimbursed for unused gas, coinbase receives tip" {
     try insertCaller(&db, caller, initial_caller_balance);
 
     var ctx = context.DefaultContext.new(db, primitives.SpecId.london);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     // London tx: basefee=1gwei, max_fee=10gwei, tip=2gwei → effective = min(10,1+2)=3gwei

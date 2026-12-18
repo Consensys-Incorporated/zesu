@@ -74,7 +74,7 @@ test "validateAgainstStateAndDeductCaller: deducts gas_fee and bumps nonce" {
     });
 
     var ctx = context.DefaultContext.new(db, primitives.SpecId.prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     ctx.tx.caller = caller;
@@ -108,7 +108,7 @@ test "validateAgainstStateAndDeductCaller: insufficient balance returns error" {
     });
 
     var ctx = context.DefaultContext.new(db, primitives.SpecId.prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     ctx.tx.caller = caller;
@@ -133,7 +133,7 @@ test "validateAgainstStateAndDeductCaller: nonce mismatch returns error" {
     });
 
     var ctx = context.DefaultContext.new(db, primitives.SpecId.prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     ctx.tx.caller = caller;
@@ -160,7 +160,7 @@ test "validateAgainstStateAndDeductCaller: EIP-3607 rejects account with code" {
     });
 
     var ctx = context.DefaultContext.new(db, primitives.SpecId.prague);
-    var mevm = MainBuilder.buildMainnet(&ctx);
+    var mevm = try MainBuilder.buildMainnet(&ctx);
     defer mevm.destroy();
 
     ctx.tx.caller = caller;

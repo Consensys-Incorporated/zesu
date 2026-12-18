@@ -48,11 +48,12 @@ pub const MainnetContext = context.DefaultContext;
 pub const MainBuilder = struct {
     /// Build mainnet EVM without inspector.
     /// Returns a heap-allocated `*MainnetEvm`; call `evm.destroy()` when done.
-    pub fn buildMainnet(self: *MainnetContext) *MainnetEvm {
+    pub fn buildMainnet(self: *MainnetContext) std.mem.Allocator.Error!*MainnetEvm {
         const spec = self.cfg.spec;
-        const owned = alloc_mod.get().create(MainnetEvm) catch @panic("OOM in buildMainnet");
+        const owned = try alloc_mod.get().create(MainnetEvm);
+        errdefer alloc_mod.get().destroy(owned);
         owned.instructions = main.Instructions.new(spec);
-        owned.precompiles = main.Precompiles.new(spec);
+        owned.precompiles = try main.Precompiles.new(spec);
         owned.evm = main.Evm.init(self, null, &owned.instructions, &owned.precompiles);
         // EIP-2929: precompiles are always warm.
         self.journaled_state.inner.warm_addresses.setPrecompileBitset(owned.precompiles.precompiles.precompile_bitset);
@@ -61,11 +62,12 @@ pub const MainBuilder = struct {
 
     /// Build mainnet EVM with inspector.
     /// Returns a heap-allocated `*MainnetEvm`; call `evm.destroy()` when done.
-    pub fn buildMainnetWithInspector(self: *MainnetContext, inspector: *main.Inspector) *MainnetEvm {
+    pub fn buildMainnetWithInspector(self: *MainnetContext, inspector: *main.Inspector) std.mem.Allocator.Error!*MainnetEvm {
         const spec = self.cfg.spec;
-        const owned = alloc_mod.get().create(MainnetEvm) catch @panic("OOM in buildMainnetWithInspector");
+        const owned = try alloc_mod.get().create(MainnetEvm);
+        errdefer alloc_mod.get().destroy(owned);
         owned.instructions = main.Instructions.new(spec);
-        owned.precompiles = main.Precompiles.new(spec);
+        owned.precompiles = try main.Precompiles.new(spec);
         owned.evm = main.Evm.init(self, inspector, &owned.instructions, &owned.precompiles);
         // EIP-2929: precompiles are always warm.
         self.journaled_state.inner.warm_addresses.setPrecompileBitset(owned.precompiles.precompiles.precompile_bitset);
@@ -1178,7 +1180,7 @@ pub const testing = struct {
         std.debug.assert(ctx.cfg.spec == primitives.SpecId.prague);
 
         // Test EVM building — buildMainnet returns *MainnetEvm (heap-allocated).
-        const evm = MainBuilder.buildMainnet(@constCast(&ctx));
+        const evm = try MainBuilder.buildMainnet(@constCast(&ctx));
         defer evm.destroy();
         std.debug.assert(evm.getContext() == @constCast(&ctx));
         std.debug.assert(evm.evm.inspector == null);
@@ -1191,7 +1193,7 @@ pub const testing = struct {
 
         // Create test context — buildMainnet returns *MainnetEvm (heap-allocated).
         var ctx = MainContext.mainnet();
-        const evm = MainBuilder.buildMainnet(&ctx);
+        const evm = try MainBuilder.buildMainnet(&ctx);
         defer evm.destroy();
 
         // Only checks construction.

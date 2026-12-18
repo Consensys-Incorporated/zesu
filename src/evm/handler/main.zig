@@ -227,11 +227,11 @@ pub const Precompiles = struct {
     spec: primitives.SpecId,
 
     /// Create precompiles provider for a specific hardfork spec
-    pub fn new(spec: primitives.SpecId) Precompiles {
+    pub fn new(spec: primitives.SpecId) std.mem.Allocator.Error!Precompiles {
         // Map full SpecId to PrecompileSpecId (groups similar specs)
         const precompile_spec = precompile.PrecompileSpecId.fromSpec(spec);
         return Precompiles{
-            .precompiles = precompile.Precompiles.forSpec(precompile_spec),
+            .precompiles = try precompile.Precompiles.forSpec(precompile_spec),
             .spec = spec,
         };
     }
