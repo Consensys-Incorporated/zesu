@@ -30,7 +30,7 @@ From the Hive repo root:
   --client.checktimelimit=300s \
   --docker.buildoutput \
   --sim.parallelism=6 \
-  --sim.buildarg fixtures=https://github.com/ethereum/execution-specs/releases/download/tests%40v21.0.1/fixtures.tar.gz \
+  --sim.buildarg fixtures=https://github.com/ethereum/execution-specs/releases/download/tests%40v21.0.2/fixtures.tar.gz \
   --sim.buildarg branch=devnets/glamsterdam/8 \
   --sim.loglevel=3
 ```
@@ -44,7 +44,7 @@ To run a subset of tests (e.g. specific EIPs), add `--sim.limit` with a regex:
   --client.checktimelimit=300s \
   --docker.buildoutput \
   --sim.parallelism=6 \
-  --sim.buildarg fixtures=https://github.com/ethereum/execution-specs/releases/download/tests%40v21.0.1/fixtures.tar.gz \
+  --sim.buildarg fixtures=https://github.com/ethereum/execution-specs/releases/download/tests%40v21.0.2/fixtures.tar.gz \
   --sim.buildarg branch=devnets/glamsterdam/8 \
   --sim.limit=".*(8024|7708|7778|7843|7928|7954|8037).*" \
   --sim.loglevel=3
@@ -78,7 +78,7 @@ Then re-run the Hive command.
 | `chain.zig` | In-memory chain: decodes RLP blocks, executes via zesu, verifies roots |
 | `fork_env.zig` | Reads `HIVE_*` env vars to build the fork schedule |
 | `rpc.zig` | Minimal HTTP/JSON-RPC server on `:8545` (`eth_blockNumber`, `eth_getBlockByNumber`) |
-| `Dockerfile` | Multi-stage build: Zig 0.16.0 + blst + mcl (shared lib) |
+| `Dockerfile` | Multi-stage build: Zig 0.17.1 + blst + mcl (shared lib) |
 | `Dockerfile.dockerignore` | Excludes `spec-tests/`, `zig-out/`, `.zig-cache/`, `.git/` from the build context |
 
 ## Known issues / notes

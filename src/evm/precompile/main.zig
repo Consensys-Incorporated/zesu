@@ -106,24 +106,24 @@ pub const PrecompileId = union(enum) {
             .Ripemd160 => hash.RIPEMD160,
             .Identity => identity.FUN,
             .ModExp => blk: {
-                const spec_i = @intFromEnum(spec);
-                if (spec_i < @intFromEnum(PrecompileSpecId.Berlin)) {
+                const spec_i = @backingInt(spec);
+                if (spec_i < @backingInt(PrecompileSpecId.Berlin)) {
                     break :blk modexp.BYZANTIUM;
-                } else if (spec_i < @intFromEnum(PrecompileSpecId.Osaka)) {
+                } else if (spec_i < @backingInt(PrecompileSpecId.Osaka)) {
                     break :blk modexp.BERLIN;
                 } else {
                     break :blk modexp.OSAKA;
                 }
             },
-            .Bn254Add => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Add => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_byzantium)
             else
                 Precompile.new(.Bn254Add, u64ToAddress(6), impls.bn254_add_istanbul),
-            .Bn254Mul => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Mul => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_byzantium)
             else
                 Precompile.new(.Bn254Mul, u64ToAddress(7), impls.bn254_mul_istanbul),
-            .Bn254Pairing => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Istanbul))
+            .Bn254Pairing => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Istanbul))
                 Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_byzantium)
             else
                 Precompile.new(.Bn254Pairing, u64ToAddress(8), impls.bn254_pairing_istanbul),
@@ -136,7 +136,7 @@ pub const PrecompileId = union(enum) {
             .Bls12Pairing => Precompile.new(.Bls12Pairing, u64ToAddress(0x0F), impls.bls12_pairing),
             .Bls12MapFpToGp1 => Precompile.new(.Bls12MapFpToGp1, u64ToAddress(0x10), impls.bls12_map_fp_to_g1),
             .Bls12MapFp2ToGp2 => Precompile.new(.Bls12MapFp2ToGp2, u64ToAddress(0x11), impls.bls12_map_fp2_to_g2),
-            .P256Verify => if (@intFromEnum(spec) < @intFromEnum(PrecompileSpecId.Osaka))
+            .P256Verify => if (@backingInt(spec) < @backingInt(PrecompileSpecId.Osaka))
                 Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify)
             else
                 Precompile.new(.P256Verify, u64ToAddress(256), impls.p256verify_osaka),
@@ -205,7 +205,7 @@ pub const calcLinearCost = T.calcLinearCost;
 
 /// Convert u64 to address
 pub fn u64ToAddress(value: u64) primitives.Address {
-    var address: primitives.Address = [_]u8{0} ** 20;
+    var address: primitives.Address = @splat(0);
     std.mem.writeInt(u64, address[12..20], value, .big);
     return address;
 }
@@ -229,9 +229,9 @@ pub const Precompiles = struct {
         return Precompiles{
             .inner = std.HashMap(primitives.Address, Precompile, primitives.AddressContext, 80).init(alloc_mod.get()),
             .addresses = std.HashMap(primitives.Address, void, primitives.AddressContext, 80).init(alloc_mod.get()),
-            .optimized_access = [_]?Precompile{null} ** 256,
+            .optimized_access = @splat(null),
             .all_short_addresses = true,
-            .precompile_bitset = .{0} ** 5,
+            .precompile_bitset = @splat(0),
         };
     }
 
@@ -417,7 +417,7 @@ pub const testing = struct {
 
     fn testSecp256k1() !void {
         // Test with invalid input (should return empty result)
-        const invalid_input = [_]u8{0} ** 128;
+        const invalid_input: [128]u8 = @splat(0);
         const result = impls.ecrecover(&invalid_input, 10000);
         switch (result) {
             .success => |output| {

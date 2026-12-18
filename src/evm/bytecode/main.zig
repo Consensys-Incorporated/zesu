@@ -317,7 +317,7 @@ pub const SELFDESTRUCT: u8 = 0xFF;
 
 /// Maps each opcode to its info.
 pub const OPCODE_INFO: [256]?OpCodeInfo = blk: {
-    var map: [256]?OpCodeInfo = [_]?OpCodeInfo{null} ** 256;
+    var map: [256]?OpCodeInfo = @splat(null);
 
     // Arithmetic operations
     map[STOP] = OpCodeInfo{ .name = "STOP", .inputs = 0, .outputs = 0, .immediate_size = 0, .terminating = true };
@@ -615,7 +615,7 @@ pub const Bytecode = union(enum) {
 /// last byte reads 32 immediates past the end, and the byte after them is a STOP.
 pub const EXEC_PAD: usize = 33;
 
-const empty_exec: [EXEC_PAD]u8 align(8) = [_]u8{STOP} ** EXEC_PAD;
+const empty_exec: [EXEC_PAD]u8 align(8) = @as([EXEC_PAD]u8, @splat(STOP));
 
 /// Only guests with the jump_dest precompile use 8-byte aligned, 64-bit-word bitmaps
 /// (the precompile writes them in full); elsewhere the bitmap stays byte-sized.
@@ -739,7 +739,7 @@ pub const JumpTable = struct {
 
 /// Bytes each opcode occupies: PUSH1..PUSH32 carry 1..32 immediates, everything else is one byte.
 const legacy_step: [256]u8 = blk: {
-    var t = [_]u8{1} ** 256;
+    var t: [256]u8 = @splat(1);
     for (0..32) |n| t[PUSH1 + n] = @intCast(n + 2);
     break :blk t;
 };
@@ -781,17 +781,24 @@ fn analyzeLegacy(bytecode: []const u8) LegacyAnalyzedBytecode {
     // starts. A SWAR word-skipping fast path was slower on real blocks (PUSH bytes
     // are too common for clean 8-byte windows). The step table replaces the PUSH
     // range test with one load.
-    const base = bytecode.ptr;
-    const end = @intFromPtr(base) + bytecode.len;
-    var p = base;
-    while (@intFromPtr(p) < end) {
+    //
+    // The walk runs over `exec` with its pad set to JUMPDEST: the first opcode
+    // position at or past the end lands in the pad, so the end test only runs
+    // on JUMPDESTs. The pad goes back to STOP afterwards.
+    comptime std.debug.assert(EXEC_PAD > 32);
+    @memset(exec[bytecode.len..], JUMPDEST);
+    const base = exec.ptr;
+    var p: [*]const u8 = base;
+    while (true) {
         const opcode = p[0];
+        p += legacy_step[opcode];
         if (opcode == JUMPDEST) {
-            const i = @intFromPtr(p) - @intFromPtr(base);
+            const i = @intFromPtr(p) - 1 - @intFromPtr(base);
+            if (i >= bytecode.len) break;
             bit_vec[i >> 3] |= @as(u8, 1) << @intCast(i & 7);
         }
-        p += legacy_step[opcode];
     }
+    @memset(exec[bytecode.len..], STOP);
 
     return LegacyAnalyzedBytecode{
         .bytecode = bytecode,

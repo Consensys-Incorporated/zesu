@@ -6,13 +6,10 @@ name: Stateless Devnet Replay
 # from slot time with a buffer (over-fetching is harmless — idempotent).
 # Informational unless the `strict` input is set.
 #
-# Runs every 2 hours against the default catalog (Sepolia, a live testnet, so
-# new batches keep arriving) and on manual dispatch.
+# Runs on manual dispatch against the default catalog (Sepolia, a live testnet,
+# so new batches keep arriving).
 
 on:
-  schedule:
-    # Every 2 hours, matching the default window_hours.
-    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       catalog_url:
@@ -61,7 +58,7 @@ jobs:
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406 # v2.2.1
         with:
-          version: '0.16.0'
+          version: '0.17.1'
 
       - name: Install dependencies
         run: make install-deps

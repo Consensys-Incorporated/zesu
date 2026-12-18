@@ -373,7 +373,7 @@ fn httpGet(gpa: std.mem.Allocator, client: *std.http.Client, url: []const u8) ![
             continue;
         };
         if (res.status != .ok) {
-            std.debug.print("error: HTTP {d} for {s}\n", .{ @intFromEnum(res.status), url });
+            std.debug.print("error: HTTP {d} for {s}\n", .{ @backingInt(res.status), url });
             return error.HttpStatus;
         }
         return gpa.dupe(u8, aw.writer.buffered());

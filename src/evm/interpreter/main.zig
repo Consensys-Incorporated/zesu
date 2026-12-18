@@ -57,6 +57,7 @@ test {
     // test root reaches, so suites not listed here are silently skipped.
     _ = @import("opcodes/bitwise_tests.zig");
     _ = @import("opcodes/comparison_tests.zig");
+    _ = @import("opcodes/call_tests.zig");
     _ = @import("opcodes/control_tests.zig");
     _ = @import("opcodes/create_tests.zig");
     _ = @import("opcodes/keccak_tests.zig");
@@ -96,7 +97,7 @@ pub const testing = struct {
     }
 
     pub fn testInterpreter() !void {
-        const inputs = InputsImpl.new([_]u8{0} ** 20, [_]u8{0} ** 20, @as(primitives.U256, 0), &[_]u8{}, 1000000, CallScheme.call, false, 0);
+        const inputs = InputsImpl.new(@as([20]u8, @splat(0)), @as([20]u8, @splat(0)), @as(primitives.U256, 0), &[_]u8{}, 1000000, CallScheme.call, false, 0);
 
         var interpreter = Interpreter.new(Memory.new(), ExtBytecode.new(bytecode.Bytecode.new()), inputs, false, primitives.SpecId.prague, 1000000);
         defer interpreter.deinit();

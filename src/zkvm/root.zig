@@ -31,7 +31,7 @@ fn logFn(
     _ = scope;
     var buf: [512]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, format, args) catch format;
-    zkvm_log(@intFromEnum(level), msg.ptr, msg.len);
+    zkvm_log(@backingInt(level), msg.ptr, msg.len);
 }
 
 pub fn panic(msg: []const u8, error_return_trace: ?*std.builtin.StackTrace, ret_addr: ?usize) noreturn {
