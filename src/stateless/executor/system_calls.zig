@@ -37,22 +37,22 @@ pub const CheckedCallError = error{ SystemContractEmpty, SystemContractCallFaile
 
 /// Execute a single privileged system call as SYSTEM_ADDRESS.
 ///
-/// An unprovable target sets ctx_error. When `capture` is true (the checked post-block
-/// calls, see applyPostBlockCallsCapture), returns a caller-owned copy of the return data,
+/// An unprovable target sets ctx_error. A checked call (the post-block calls, see
+/// applyPostBlockCallsCapture) returns a caller-owned copy of the return data,
 /// fails with error.SystemContractEmpty if the target has no code and with
-/// error.SystemContractCallFailed if the call fails. When false (the pre-block calls, see
-/// applyPreBlockCalls), the call is fire-and-forget: a target without code is skipped and
-/// a failed call ignored.
+/// error.SystemContractCallFailed if the call fails. An unchecked call (the pre-block
+/// calls, see applyPreBlockCalls) is fire-and-forget: a target without code is skipped
+/// and a failed call ignored.
 fn runSystemCallImpl(
-    comptime capture: bool,
+    comptime checked: bool,
     ctx: anytype,
     instructions: *handler_mod.Instructions,
     precompiles: *handler_mod.Precompiles,
     target: input.Address,
     calldata: []const u8,
     chain_id: u64,
-    alloc: if (capture) std.mem.Allocator else void,
-) if (capture) CheckedCallError![]const u8 else void {
+    alloc: if (checked) std.mem.Allocator else void,
+) if (checked) CheckedCallError![]const u8 else void {
     const SYSTEM_CALL_GAS: u64 = systemCallGasLimit(ctx.cfg.spec);
 
     // The reference reads the target account (get_account), so the witness must prove
@@ -61,7 +61,7 @@ fn runSystemCallImpl(
         if (err == error.OutOfMemory) @panic("out of memory");
         ctx.ctx_error = .database_error;
         ctx.journaled_state.discardTx();
-        return if (capture) &.{} else {};
+        return if (checked) &.{} else {};
     };
     // A target without code (also covers non-existing accounts): a checked call invalidates
     // the block (process_checked_system_transaction), an unchecked one is skipped.
@@ -71,7 +71,7 @@ fn runSystemCallImpl(
     // the permanent BAL while still leaving the account cold for user transactions — commitTx
     // bumps the journal transaction_id, so its EIP-2929 warmth does not carry over.
     if (std.mem.eql(u8, &account_load.data.info.code_hash, &primitives.KECCAK_EMPTY)) {
-        if (capture) return error.SystemContractEmpty;
+        if (checked) return error.SystemContractEmpty;
         ctx.journaled_state.commitTx();
         return;
     }
@@ -113,7 +113,7 @@ fn runSystemCallImpl(
     var data_list: ?std.ArrayList(u8) = null;
     if (calldata.len > 0) {
         var dl = std.ArrayList(u8).empty;
-        dl.appendSlice(alloc_mod.get(), calldata) catch return if (capture) &.{} else {};
+        dl.appendSlice(alloc_mod.get(), calldata) catch return if (checked) &.{} else {};
         data_list = dl;
     }
 
@@ -152,7 +152,7 @@ fn runSystemCallImpl(
         ctx.journaled_state.discardTx();
         if (ctx.tx.data) |*d| d.deinit(alloc_mod.get());
         ctx.tx.data = null;
-        return if (capture) error.SystemContractCallFailed else {};
+        return if (checked) error.SystemContractCallFailed else {};
     };
     defer result.deinit();
 
@@ -165,7 +165,7 @@ fn runSystemCallImpl(
         if (sa.info.nonce > 0) sa.info.nonce -= 1;
     }
 
-    if (!capture) return;
+    if (!checked) return;
     if (result.status != .Success) return error.SystemContractCallFailed;
     return if (result.return_data.len > 0) alloc.dupe(u8, result.return_data) catch &.{} else &.{};
 }
@@ -247,15 +247,15 @@ pub fn applyPostBlockCallsCapture(
 ) CheckedCallError!PostBlockRequestBytes {
     if (!primitives.isEnabledIn(spec, .prague)) return .{ .withdrawal_requests = &.{}, .consolidation_requests = &.{} };
     var out: PostBlockRequestBytes = .{
-        .withdrawal_requests = try runSystemCallCapture(alloc, ctx, instructions, precompiles, contracts.withdrawal_request, &.{}, chain_id),
-        .consolidation_requests = try runSystemCallCapture(alloc, ctx, instructions, precompiles, contracts.consolidation_request, &.{}, chain_id),
+        .withdrawal_requests = try runCheckedSystemCall(alloc, ctx, instructions, precompiles, contracts.withdrawal_request, &.{}, chain_id),
+        .consolidation_requests = try runCheckedSystemCall(alloc, ctx, instructions, precompiles, contracts.consolidation_request, &.{}, chain_id),
     };
     // EIP-8282 (Amsterdam+): builder deposit (type 0x03) and builder exit (type 0x04)
     // requests. Called after the withdrawal/consolidation contracts so all post-block
     // system calls land at the same block access index for the BAL.
     if (primitives.isEnabledIn(spec, .amsterdam)) {
-        out.builder_deposit_requests = try runSystemCallCapture(alloc, ctx, instructions, precompiles, contracts.builder_deposit_request, &.{}, chain_id);
-        out.builder_exit_requests = try runSystemCallCapture(alloc, ctx, instructions, precompiles, contracts.builder_exit_request, &.{}, chain_id);
+        out.builder_deposit_requests = try runCheckedSystemCall(alloc, ctx, instructions, precompiles, contracts.builder_deposit_request, &.{}, chain_id);
+        out.builder_exit_requests = try runCheckedSystemCall(alloc, ctx, instructions, precompiles, contracts.builder_exit_request, &.{}, chain_id);
     }
     return out;
 }
@@ -263,7 +263,7 @@ pub fn applyPostBlockCallsCapture(
 /// A checked system call: returns a caller-owned copy of the return data.
 /// Returns error.SystemContractEmpty if the contract has no code, and
 /// error.SystemContractCallFailed if the call reverts, halts, or runs out of gas.
-fn runSystemCallCapture(
+fn runCheckedSystemCall(
     alloc: std.mem.Allocator,
     ctx: anytype,
     instructions: *handler_mod.Instructions,
